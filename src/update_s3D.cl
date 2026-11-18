@@ -74,6 +74,64 @@ FUNDEF void update_s(int offcomm,  int nt,
     
 // If we use local memory
 
+#if PIPE
+    /* PIPE (experiment, make_pipe.py): 2-D work group in (z, y), each work-item
+       marches PX cells along x with the x-stencil values in registers. */
+    int gidy = GRP1*LSZ1 + LID1 + FDOH;
+    int zt = Z0 + GRP0*LSZ0 + LID0;
+    int gidx0 = (GRP2*LSZ2 + LID2)*PX + FDOH + offcomm;
+    if (zt > NZS-FDOH-1 || gidy > NYS-FDOH-1) return;
+    const int sy = NZS, sx = NZS*NYS;
+    const float hcp[6] = HCV;
+    float d_vxx[1], d_vyx[1], d_vzx[1], d_vxy[1], d_vxz[1], d_vyy[1], d_vyz[1], d_vzy[1], d_vzz[1];
+    float w_vx[2*FDOH+1];
+    float w_vy[2*FDOH+1];
+    float w_vz[2*FDOH+1];
+    {
+        int ib = (gidx0*NYS + gidy)*NZS + zt;
+        #pragma unroll
+        for (int k=0; k<2*FDOH; k++){
+            w_vx[k+1] = ldf(vx, ib + (k-FDOH)*sx);
+            w_vy[k+1] = ldf(vy, ib + (k-FDOH)*sx);
+            w_vz[k+1] = ldf(vz, ib + (k-FDOH)*sx);
+        }
+    }
+    for (int ix=0; ix<PX; ix++){
+        int gidx = gidx0 + ix;
+#if COMM12==0
+        if ((gidx-offcomm) > (NX-FDOH-1-LCOMM)) break;
+#else
+        if (gidx > NX-FDOH-1) break;
+#endif
+        int it0 = (gidx*NYS + gidy)*NZS + zt;
+        #pragma unroll
+        for (int k=0; k<2*FDOH; k++){
+            w_vx[k] = w_vx[k+1];
+            w_vy[k] = w_vy[k+1];
+            w_vz[k] = w_vz[k+1];
+        }
+        w_vx[2*FDOH] = ldf(vx, it0 + FDOH*sx);
+        w_vy[2*FDOH] = ldf(vy, it0 + FDOH*sx);
+        w_vz[2*FDOH] = ldf(vz, it0 + FDOH*sx);
+        { float s = 0.0f;
+          #pragma unroll
+          for (int m=0; m<FDOH; m++) s += hcp[m] * (w_vx[FDOH+m] - w_vx[FDOH-m-1]);
+          d_vxx[0] = s; }
+        { float s = 0.0f;
+          #pragma unroll
+          for (int m=0; m<FDOH; m++) s += hcp[m] * (w_vy[FDOH+m+1] - w_vy[FDOH-m]);
+          d_vyx[0] = s; }
+        { float s = 0.0f;
+          #pragma unroll
+          for (int m=0; m<FDOH; m++) s += hcp[m] * (w_vz[FDOH+m+1] - w_vz[FDOH-m]);
+          d_vzx[0] = s; }
+        d_vxy[0] = tdp((const float *)vx, it0, sy);
+        d_vxz[0] = tdp((const float *)vx, it0, 1);
+        d_vyy[0] = tdm((const float *)vy, it0, sy);
+        d_vyz[0] = tdp((const float *)vy, it0, 1);
+        d_vzy[0] = tdp((const float *)vz, it0, sy);
+        d_vzz[0] = tdm((const float *)vz, it0, 1);
+#else
     int gidy = GRP1*LSZ1 + LID1 + FDOH;
     int gidx = GRP2*LSZ2 + LID2 + FDOH + offcomm;
     int zt = Z0 + NV*(GRP0*LSZ0 + LID0);
@@ -117,6 +175,7 @@ FUNDEF void update_s(int offcomm,  int nt,
     if (zt > NZS-FDOH-1 || gidy > NYS-FDOH-1) return;
 #endif
 
+#endif
     for (int c=0; c<NV; c++){
         int gidz = zt + c;
         if (!INTERIOR_Z(gidz)) continue;              // halo cell of an aligned pair
@@ -435,4 +494,7 @@ FUNDEF void update_s(int offcomm,  int nt,
 #endif
 
     }
+#if PIPE
+    }
+#endif
 }
