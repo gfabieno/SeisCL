@@ -626,6 +626,20 @@ int Init_CUDA(model * m, device ** dev)  {
             
         }
         
+        /* Experiment: SEISCL_LSIZE=a,b[,c] sets the work-group size of the
+           update kernels (z, then x in 2D / y, x in 3D). */
+        {
+            const char * v = getenv("SEISCL_LSIZE");
+            if (v && !di->LOCAL_OFF){
+                int l[3] = {0,0,0};
+                int nl = sscanf(v, "%d,%d,%d", &l[0], &l[1], &l[2]);
+                if (nl == m->NDIM){
+                    for (i=0;i<m->NDIM;i++) lsize[i] = l[i];
+                    fprintf(stdout, "    SEISCL_LSIZE: work group %s\n", v);
+                }
+            }
+        }
+
         // Define the global work size of the update kernels.
         // To overlap computations and communications, we have 3 kernels:
         // One for the interior (no communications) and 2 for the front and back
@@ -728,10 +742,24 @@ int Init_CUDA(model * m, device ** dev)  {
                 GMALLOC(di->ups_f[i].v2com,m->nvars*sizeof(variable*));
             }
             
+            /* Experiment SEISCL_PIPE (clprogram.c): the forward update kernels
+               march SEISCL_PX cells along x per work-item. */
+            int pipe_px = 0;
+            {
+                const char * v = getenv("SEISCL_PIPE");
+                const char * px = getenv("SEISCL_PX");
+                if (v && v[0]=='1' && m->ND==3 && m->FP16==0
+                    && m->NUM_DEVICES==1 && m->NLOCALP==1 && workdim==3)
+                    pipe_px = px ? atoi(px) : 16;
+            }
             for (i=0;i<m->nupdates;i++){
                 for (j=0;j<workdim;j++){
                     di->ups_f[i].center.wdim=workdim;
                     di->ups_f[i].center.gsize[j]=gsize[j];
+                    if (pipe_px > 0 && j==2){
+                        size_t nxc = (gsize[2] + pipe_px - 1)/pipe_px;
+                        di->ups_f[i].center.gsize[2] = nxc + (lsize[2]-nxc%lsize[2])%lsize[2];
+                    }
                     di->ups_f[i].center.lsize[j]=lsize[j];
                     di->ups_f[i].com1.wdim=workdim;
                     di->ups_f[i].com1.gsize[j]=gsize_com[j];

@@ -69,7 +69,9 @@ FUNDEF void cpml_adj_v(GLOBARG const STO * RESTRICT vxr,  GLOBARG const STO * RE
     if (gidz>NZS-FDOH-1 || gidx>NX-FDOH-1){
         return;
     }
+#if !NOTILE
     if (!CPML_CELL2(gidz, gidx)) return;   /* identity filter: read in place (header_vec.cl) */
+#endif
     int indv = gidx*NZS+gidz;
     int i,k,ind;
     float ex = ldf(vxr, indv), ez = ldf(vzr, indv);
@@ -140,7 +142,9 @@ FUNDEF void cpml_adj_s(GLOBARG const STO * RESTRICT sxxr, GLOBARG const STO * RE
     if (gidz>NZS-FDOH-1 || gidx>NX-FDOH-1){
         return;
     }
+#if !NOTILE
     if (!CPML_CELL2(gidz, gidx)) return;   /* identity filter: read in place (header_vec.cl) */
+#endif
     int indv = gidx*NZS+gidz;
     int i,k,ind;
     float exx = ldf(sxxr, indv), ezz = ldf(szzr, indv), exz = ldf(sxzr, indv);

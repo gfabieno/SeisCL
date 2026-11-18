@@ -38,6 +38,12 @@
 #ifndef NV
 #define NV DIV
 #endif
+#ifndef NOTILE
+#define NOTILE 0      /* experiment, see the end of this file */
+#endif
+#ifndef PIPE
+#define PIPE 0        /* experiment: update_v3D/update_s3D, make_pipe.py */
+#endif
 #if FP16==2
 #define STO half
 #else
@@ -382,4 +388,19 @@ LFUNDEF void load_tile2_cpf(LOCID float *tile, GLOBARG const STO *cpf, GLOBARG c
     }
 }
 #endif
+#endif
+
+/* ---- experiment: no shared tiles (SEISCL_NOTILE=1, clprogram.c) ----------- */
+/* Defined only for update_v / update_s (CUDA, float storage). The kernels keep
+   their code: a "tile" is the array itself, with the global strides. */
+#if NOTILE
+#undef LOCDEF
+#define LOCDEF const float * lvar = 0;
+#undef BARRIER
+#define BARRIER
+#define load_tile2(t, a, z0, x0, tz, tx) ((t) = (const float *)(a))
+#define load_tile3(t, a, z0, y0, x0, tz, ty, tx) ((t) = (const float *)(a))
+/* the CPML filter kernels then write the filtered copies everywhere (as in 3D) */
+#define load_tile2_cpf(t, cpf, a, z0, x0, tz, tx) ((t) = (const float *)(cpf))
+#define load_tile3_cpf(t, cpf, a, z0, y0, x0, tz, ty, tx) ((t) = (const float *)(cpf))
 #endif

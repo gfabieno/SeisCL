@@ -946,7 +946,35 @@ int prog_create(model * m,
                 SEISCL_MAX_BUILD_OPTIONS);
         return 1;
     }
+    /* Experiment: SEISCL_NOTILE=1 compiles update_v / update_s without shared
+       tiles (header_vec.cl, NOTILE), float storage only. */
+    int notile = 0;
+    {
+        const char * v = getenv("SEISCL_NOTILE");
+        if (v && v[0]=='1' && m->FP16<2 && noptions < SEISCL_MAX_BUILD_OPTIONS
+            && (strcmp(prog->name, "update_v")==0 || strcmp(prog->name, "update_s")==0
+                || strcmp(prog->name, "update_adjv")==0 || strcmp(prog->name, "update_adjs")==0
+                || strcmp(prog->name, "cpml_adj_v")==0 || strcmp(prog->name, "cpml_adj_s")==0)){
+            sprintf(build_options[noptions], "-D NOTILE=1");
+            noptions++;
+            notile = 1;
+        }
+    }
     
+    /* Experiment: SEISCL_PIPE=1 [SEISCL_PX=n] marches n cells along x per
+       work-item in update_v / update_s (3D, FP16 0, one device; make_pipe.py). */
+    {
+        const char * v = getenv("SEISCL_PIPE");
+        if (v && v[0]=='1' && m->ND==3 && m->FP16==0 && m->NUM_DEVICES==1
+            && m->NLOCALP==1 && noptions+2 <= SEISCL_MAX_BUILD_OPTIONS
+            && (strcmp(prog->name, "update_v")==0 || strcmp(prog->name, "update_s")==0)){
+            const char * px = getenv("SEISCL_PX");
+            sprintf(build_options[noptions++], "-D PIPE=1");
+            sprintf(build_options[noptions++], "-D PX=%d", px ? atoi(px) : 16);
+            notile = 1;     /* no shared memory either */
+        }
+    }
+
     state = compile((*prog).src,
                     (*prog).prog,
                     &(*prog).module,
@@ -989,6 +1017,9 @@ int prog_create(model * m,
         }
         (*prog).shared_size=shared_size;
     }
+    #ifndef __SEISCL__
+    if (notile) (*prog).shared_size = 0;
+    #endif
     #ifdef __SEISCL__
     memsize = sizeof(cl_mem);
     #endif
