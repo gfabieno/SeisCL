@@ -141,6 +141,7 @@ LFUNDEF double rmreal(float2 a, float2 b, double tausig, double w)
 #ifndef HSGN
 #define HSGN (-1.0)
 #endif
+#define ADJSUB 4
 LFUNDEF float2 halfstep(float2 a, double w, double sgn)
 {
     double th = 0.5*w*(double)DT;
@@ -286,6 +287,12 @@ FUNDEF void calc_grad_dft(GLOBARG float * gradfreqsn,
         double r = (double)FREQ0/(double)FL[l];
         al += r*r/(1.0 + r*r);
     }
+    /* EXPERIMENT (exp/visco-paper-M): GJI 2017 Appendix A is written for the
+     * paper's moduli M = rho vp^2 and mu = rho vs^2; SeisCL stores them
+     * divided by (1 + alpha tau) (phase velocity at f0). */
+    M_p      *= (1.0 + al*taup_p);
+    mu_p     *= (1.0 + al*taus_p);
+    muipkp_p *= (1.0 + al*tausipkp_p);
 
     /* grad_coefvisc_1: the *internal* (M, mu, taup, taus) coefficients, i.e.
      * grad_coefvisc_0 with the parameterization chain rule factored out.
@@ -395,8 +402,21 @@ FUNDEF void calc_grad_dft(GLOBARG float * gradfreqsn,
              * host does this in place in its own buffers; locals here. */
             float2 ixx_f = integ(Rxx_f, w), izz_f = integ(Rzz_f, w);
             float2 ixz_f = integ(Rxz_f, w);
+#if ADJSUB==2 || ADJSUB==3   /* EXPERIMENT: half-step on the adjoint memory variables in sigma~' only */
+            float2 ixx_a = integ(halfstep(Rxx_a, w, ADJSUB==2 ? -1.0 : 1.0), w);
+            float2 izz_a = integ(halfstep(Rzz_a, w, ADJSUB==2 ? -1.0 : 1.0), w);
+            float2 ixz_a = integ(halfstep(Rxz_a, w, ADJSUB==2 ? -1.0 : 1.0), w);
+#else
             float2 ixx_a = integ(Rxx_a, w), izz_a = integ(Rzz_a, w);
             float2 ixz_a = integ(Rxz_a, w);
+#endif
+#if ADJSUB==1               /* EXPERIMENT: no adjoint subtraction */
+            ixx_a.x = ixx_a.y = izz_a.x = izz_a.y = ixz_a.x = ixz_a.y = 0.0f;
+#endif
+#if ADJSUB==4               /* EXPERIMENT: R~ = -integ(r~) (thesis eq. 3.33): sigma~' = sigma~ + integ(r~) */
+            ixx_a.x = -ixx_a.x; ixx_a.y = -ixx_a.y; izz_a.x = -izz_a.x; izz_a.y = -izz_a.y;
+            ixz_a.x = -ixz_a.x; ixz_a.y = -ixz_a.y;
+#endif
             Fxx.x -= ixx_f.x; Fxx.y -= ixx_f.y;
             Fzz.x -= izz_f.x; Fzz.y -= izz_f.y;
             Fxz.x -= ixz_f.x; Fxz.y -= ixz_f.y;

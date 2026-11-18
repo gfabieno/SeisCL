@@ -542,9 +542,13 @@ int chain_rule_par_type(model * m) {
             if (rho[i]==0){
                 continue;
             }
-            gradrho[i]= gradrho[i]+M[i]/rho[i]*gradM[i];
+            /* EXPERIMENT (exp/visco-paper-M): with L>0 gradM/gradmu are with
+               respect to the paper's M = rho vp^2, mu = rho vs^2. */
+            double kp = (taup_par) ? 1.0+al*(double)taup_par[i] : 1.0;
+            double ks = (taus_par) ? 1.0+al*(double)taus_par[i] : 1.0;
+            gradrho[i]= gradrho[i]+M[i]*kp/rho[i]*gradM[i];
             if (mu[i]>0){
-                gradrho[i]= gradrho[i]+mu[i]/rho[i]*gradmu[i];
+                gradrho[i]= gradrho[i]+mu[i]*ks/rho[i]*gradmu[i];
             }
         }
         if (Hrho){
@@ -563,7 +567,7 @@ int chain_rule_par_type(model * m) {
         if (M){
             for (i=0;i<num_ele;i++){
                 double nrmp = taup_par ? sqrt(1.0+al*(double)taup_par[i]) : 1.0;
-                gradM[i]  = 2.0*sqrt((double)rho[i]*(double)M[i])/nrmp*gradM[i];
+                gradM[i]  = 2.0*sqrt((double)rho[i]*(double)M[i])*nrmp*gradM[i];   /* EXPERIMENT: 2 sqrt(rho M_paper) */
             }
         }
         if (HM){
@@ -575,7 +579,7 @@ int chain_rule_par_type(model * m) {
         if (mu){
             for (i=0;i<num_ele;i++){
                 double nrms = taus_par ? sqrt(1.0+al*(double)taus_par[i]) : 1.0;
-                gradmu[i] = 2.0*sqrt((double)rho[i]*(double)mu[i])/nrms*gradmu[i];
+                gradmu[i] = 2.0*sqrt((double)rho[i]*(double)mu[i])*nrms*gradmu[i];   /* EXPERIMENT */
             }
         }
         if (Hmu){
