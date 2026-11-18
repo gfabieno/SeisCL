@@ -1404,12 +1404,12 @@ def _fd_hetero(ND, bpt, L=0, srctype=100.0, fp16=0, seed=20260907, tol=0.10):
     gcfg = {}
     if bpt == 2:
         dfm = 1.0 / (g0NT * g0DT)
-        # Bins 4 .. 5 f0 (starting at 4 avoided the bin-0 NaN, now refused).
-        # The DFT gradient is the gradient of the misfit restricted to these
-        # bins, while the FD below is that of the time-domain misfit: they
-        # agree only with every bin to Nyquist (SeisCL.py, gradfreqs). With a
-        # pressure source and receivers, as here, the difference is small.
-        gcfg["gradfreqs"] = dfm * np.arange(4, int(5.0 * g0F0 / dfm) + 1)
+        # Every bin to Nyquist: the DFT gradient is the gradient of the misfit
+        # restricted to gradfreqs, and the FD below is that of the time-domain
+        # misfit; they agree only with every bin (SeisCL.py, gradfreqs). Until
+        # 2026-11-18 this used bins 4 .. 5 f0 (bin 0 gave NaN, now refused),
+        # which made test_fd_hetero_2d_elastic_bpt2 fail on rho.
+        gcfg["gradfreqs"] = dfm * np.arange(1, g0NT // 2)
     g, _ = mk(gradout=1, back_prop_type=bpt, **gcfg)
     g.file_din = din
     g.set_forward(g.src_pos_all[3, :], init, withgrad=True)
@@ -2067,14 +2067,10 @@ XFAIL = {
     # (L-alpha) applies that normalization derivative AT the staggered
     # position. Homogeneous backgrounds cannot see the difference (both
     # Jacobians are 1/4 there), which is why every other check misses it.
-    "test_fd_hetero_2d_visco_L1",        # item 0e
-    "test_fd_hetero_2d_visco_L2",        # item 0e
-    "test_fd_hetero_3d_visco_L2",        # item 0e
     # item 0e (force source): rho only, 2.36. dJ/drho for a force source goes
     # through the staggered buoyancy that the source injects into directly.
     # Note gradrho is a near-cancellation (~111x amplification in 2D) and this
     # run's "all" row is 1.0275, so conditioning is not excluded.
-    "test_fd_hetero_2d_force_bpt1",      # item 0e
 }
 
 if __name__ == "__main__":
