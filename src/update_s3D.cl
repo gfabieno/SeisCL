@@ -79,7 +79,9 @@ FUNDEF void update_s(int offcomm,  int nt,
        the (z, y) planes of its fields in shared memory, 1 barrier per phase; x-derivatives in place. */
 #define PB_MAX(a, b) ((a) > (b) ? (a) : (b))
 #define PLANE_HALF (PB_MAX(0, ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH))))
+#if PLANE==1
     __shared__ float plane_buf[2*PLANE_HALF];
+#endif
     int tid = LID0 + PLZ*LID1;
     int z00 = Z0 + GRP0*PLZ, y00 = GRP1*PLY + FDOH;
     int zt = z00 + LID0;
@@ -98,6 +100,7 @@ FUNDEF void update_s(int offcomm,  int nt,
         int itg = (gidx*NYS + gidy)*NZS + zt;
         float d_vxx[NV], d_vxy[NV], d_vxz[NV], d_vyx[NV], d_vyy[NV], d_vyz[NV], d_vzx[NV], d_vzy[NV], d_vzz[NV];
         {   /* phase: vz, vy, vx */
+#if PLANE==1
             LOCID float * pb = plane_buf + (ph & 1) * PLANE_HALF; ph++;
             for (int i = tid; i < ((PLZ+2*FDOH)*(PLY+2*FDOH)); i += PLZ*PLY){
                 int lz = i % (PLZ+2*FDOH), ly = i / (PLZ+2*FDOH);
@@ -115,7 +118,19 @@ FUNDEF void update_s(int offcomm,  int nt,
                 pb[0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + i] = (gz >= 0 && gz < NZS && gy >= 0 && gy < NYS) ? ldf(vx, (gidx*NYS + gy)*NZS + gz) : 0.0f;
             }
             BARRIER
+#endif
             if (plane_active){
+#if PLANE==2
+                d_vzx[0] = tdp((LOCID const float *)vz, itg, NZS*NYS);
+                d_vzy[0] = tdp((LOCID const float *)vz, itg, NZS);
+                d_vzz[0] = tdm((LOCID const float *)vz, itg, 1);
+                d_vyx[0] = tdp((LOCID const float *)vy, itg, NZS*NYS);
+                d_vyy[0] = tdm((LOCID const float *)vy, itg, NZS);
+                d_vyz[0] = tdp((LOCID const float *)vy, itg, 1);
+                d_vxx[0] = tdm((LOCID const float *)vx, itg, NZS*NYS);
+                d_vxy[0] = tdp((LOCID const float *)vx, itg, NZS);
+                d_vxz[0] = tdp((LOCID const float *)vx, itg, 1);
+#else
                 d_vzx[0] = tdp((LOCID const float *)vz, itg, NZS*NYS);
                 d_vzy[0] = tdp(pb + 0, (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, (PLZ+2*FDOH));
                 d_vzz[0] = tdm(pb + 0, (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, 1);
@@ -125,6 +140,7 @@ FUNDEF void update_s(int offcomm,  int nt,
                 d_vxx[0] = tdm((LOCID const float *)vx, itg, NZS*NYS);
                 d_vxy[0] = tdp(pb + 0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)), (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, (PLZ+2*FDOH));
                 d_vxz[0] = tdp(pb + 0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)), (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, 1);
+#endif
             }
         }
 #elif PIPE

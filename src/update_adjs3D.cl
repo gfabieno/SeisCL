@@ -117,7 +117,9 @@ FUNDEF void update_adjs(int offcomm,
        the (z, y) planes of its fields in shared memory, 1 barrier per phase; x-derivatives in place. */
 #define PB_MAX(a, b) ((a) > (b) ? (a) : (b))
 #define PLANE_HALF (PB_MAX(PB_MAX(PB_MAX(0, ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH))), ((PLZ+2*0)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*0)) + ((PLZ+2*0)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*0)) + ((PLZ+2*0)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*0))), ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH))))
+#if PLANE==1
     __shared__ float plane_buf[2*PLANE_HALF];
+#endif
     int tid = LID0 + PLZ*LID1;
     int z00 = Z0 + GRP0*PLZ, y00 = GRP1*PLY + FDOH;
     int zt = z00 + LID0;
@@ -137,6 +139,7 @@ FUNDEF void update_adjs(int offcomm,
         float d_vxx[NV], d_vxxr[NV], d_vxy[NV], d_vxyr[NV], d_vxz[NV], d_vxzr[NV], d_vyx[NV], d_vyxr[NV], d_vyy[NV], d_vyyr[NV], d_vyz[NV], d_vyzr[NV], d_vzx[NV], d_vzxr[NV], d_vzy[NV], d_vzyr[NV], d_vzz[NV], d_vzzr[NV];
 #if BACK_PROP_TYPE==1
         {   /* phase: vz, vy, vx */
+#if PLANE==1
             LOCID float * pb = plane_buf + (ph & 1) * PLANE_HALF; ph++;
             for (int i = tid; i < ((PLZ+2*FDOH)*(PLY+2*FDOH)); i += PLZ*PLY){
                 int lz = i % (PLZ+2*FDOH), ly = i / (PLZ+2*FDOH);
@@ -154,7 +157,19 @@ FUNDEF void update_adjs(int offcomm,
                 pb[0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + i] = (gz >= 0 && gz < NZS && gy >= 0 && gy < NYS) ? ldf(vx, (gidx*NYS + gy)*NZS + gz) : 0.0f;
             }
             BARRIER
+#endif
             if (plane_active){
+#if PLANE==2
+                d_vzx[0] = tdp((LOCID const float *)vz, itg, NZS*NYS);
+                d_vzy[0] = tdp((LOCID const float *)vz, itg, NZS);
+                d_vzz[0] = tdm((LOCID const float *)vz, itg, 1);
+                d_vyx[0] = tdp((LOCID const float *)vy, itg, NZS*NYS);
+                d_vyy[0] = tdm((LOCID const float *)vy, itg, NZS);
+                d_vyz[0] = tdp((LOCID const float *)vy, itg, 1);
+                d_vxx[0] = tdm((LOCID const float *)vx, itg, NZS*NYS);
+                d_vxy[0] = tdp((LOCID const float *)vx, itg, NZS);
+                d_vxz[0] = tdp((LOCID const float *)vx, itg, 1);
+#else
                 d_vzx[0] = tdp((LOCID const float *)vz, itg, NZS*NYS);
                 d_vzy[0] = tdp(pb + 0, (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, (PLZ+2*FDOH));
                 d_vzz[0] = tdm(pb + 0, (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, 1);
@@ -164,11 +179,13 @@ FUNDEF void update_adjs(int offcomm,
                 d_vxx[0] = tdm((LOCID const float *)vx, itg, NZS*NYS);
                 d_vxy[0] = tdp(pb + 0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)), (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, (PLZ+2*FDOH));
                 d_vxz[0] = tdp(pb + 0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)), (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, 1);
+#endif
             }
         }
 #endif
 #if ABS_TYPE==1 && BACK_PROP_TYPE==1
         {   /* phase: cpf1, cpf2, cpf3, cpf4, cpf5, cpf6, cpf7, cpf8, cpf9 */
+#if PLANE==1
             LOCID float * pb = plane_buf + (ph & 1) * PLANE_HALF; ph++;
             for (int i = tid; i < ((PLZ+2*0)*(PLY+2*FDOH)); i += PLZ*PLY){
                 int lz = i % (PLZ+2*0), ly = i / (PLZ+2*0);
@@ -201,7 +218,19 @@ FUNDEF void update_adjs(int offcomm,
                 pb[0 + ((PLZ+2*0)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*0)) + ((PLZ+2*0)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*0)) + ((PLZ+2*0)*(PLY+2*FDOH)) + i] = (gz >= 0 && gz < NZS && gy >= 0 && gy < NYS) ? ldf(cpf9, (gidx*NYS + gy)*NZS + gz) : 0.0f;
             }
             BARRIER
+#endif
             if (plane_active){
+#if PLANE==2
+                d_vxxr[0] = tdm((LOCID const float *)cpf1, itg, NZS*NYS);
+                d_vxyr[0] = tdp((LOCID const float *)cpf2, itg, NZS);
+                d_vxzr[0] = tdp((LOCID const float *)cpf3, itg, 1);
+                d_vyxr[0] = tdp((LOCID const float *)cpf4, itg, NZS*NYS);
+                d_vyyr[0] = tdm((LOCID const float *)cpf5, itg, NZS);
+                d_vyzr[0] = tdp((LOCID const float *)cpf6, itg, 1);
+                d_vzxr[0] = tdp((LOCID const float *)cpf7, itg, NZS*NYS);
+                d_vzyr[0] = tdp((LOCID const float *)cpf8, itg, NZS);
+                d_vzzr[0] = tdm((LOCID const float *)cpf9, itg, 1);
+#else
                 d_vxxr[0] = tdm((LOCID const float *)cpf1, itg, NZS*NYS);
                 d_vxyr[0] = tdp(pb + 0, (LID1+FDOH)*(PLZ+2*0) + LID0+0, (PLZ+2*0));
                 d_vxzr[0] = tdp(pb + 0 + ((PLZ+2*0)*(PLY+2*FDOH)), (LID1+0)*(PLZ+2*FDOH) + LID0+FDOH, 1);
@@ -211,10 +240,12 @@ FUNDEF void update_adjs(int offcomm,
                 d_vzxr[0] = tdp((LOCID const float *)cpf7, itg, NZS*NYS);
                 d_vzyr[0] = tdp(pb + 0 + ((PLZ+2*0)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*0)) + ((PLZ+2*0)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*0)), (LID1+FDOH)*(PLZ+2*0) + LID0+0, (PLZ+2*0));
                 d_vzzr[0] = tdm(pb + 0 + ((PLZ+2*0)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*0)) + ((PLZ+2*0)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*0)) + ((PLZ+2*0)*(PLY+2*FDOH)), (LID1+0)*(PLZ+2*FDOH) + LID0+FDOH, 1);
+#endif
             }
         }
 #else
         {   /* phase: vzr, vyr, vxr */
+#if PLANE==1
             LOCID float * pb = plane_buf + (ph & 1) * PLANE_HALF; ph++;
             for (int i = tid; i < ((PLZ+2*FDOH)*(PLY+2*FDOH)); i += PLZ*PLY){
                 int lz = i % (PLZ+2*FDOH), ly = i / (PLZ+2*FDOH);
@@ -232,7 +263,19 @@ FUNDEF void update_adjs(int offcomm,
                 pb[0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + i] = (gz >= 0 && gz < NZS && gy >= 0 && gy < NYS) ? ldf(vxr, (gidx*NYS + gy)*NZS + gz) : 0.0f;
             }
             BARRIER
+#endif
             if (plane_active){
+#if PLANE==2
+                d_vzxr[0] = tdp((LOCID const float *)vzr, itg, NZS*NYS);
+                d_vzyr[0] = tdp((LOCID const float *)vzr, itg, NZS);
+                d_vzzr[0] = tdm((LOCID const float *)vzr, itg, 1);
+                d_vyxr[0] = tdp((LOCID const float *)vyr, itg, NZS*NYS);
+                d_vyyr[0] = tdm((LOCID const float *)vyr, itg, NZS);
+                d_vyzr[0] = tdp((LOCID const float *)vyr, itg, 1);
+                d_vxxr[0] = tdm((LOCID const float *)vxr, itg, NZS*NYS);
+                d_vxyr[0] = tdp((LOCID const float *)vxr, itg, NZS);
+                d_vxzr[0] = tdp((LOCID const float *)vxr, itg, 1);
+#else
                 d_vzxr[0] = tdp((LOCID const float *)vzr, itg, NZS*NYS);
                 d_vzyr[0] = tdp(pb + 0, (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, (PLZ+2*FDOH));
                 d_vzzr[0] = tdm(pb + 0, (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, 1);
@@ -242,6 +285,7 @@ FUNDEF void update_adjs(int offcomm,
                 d_vxxr[0] = tdm((LOCID const float *)vxr, itg, NZS*NYS);
                 d_vxyr[0] = tdp(pb + 0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)), (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, (PLZ+2*FDOH));
                 d_vxzr[0] = tdp(pb + 0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)), (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, 1);
+#endif
             }
         }
 #endif
