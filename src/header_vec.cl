@@ -41,6 +41,9 @@
 #ifndef NOTILE
 #define NOTILE 0      /* experiment, see the end of this file */
 #endif
+#ifndef CPMLINL
+#define CPMLINL 0     /* experiment: CPML adjoint inside the 3D adjoint updates */
+#endif
 #ifndef PLANE
 #define PLANE 0       /* experiment: 3D update kernels, make_plane.py */
 #endif
@@ -275,6 +278,98 @@ LFUNDEF float tdm(LOCID const float *t, int i, int s)
 {   const float hc[6] = HCV; float d = 0.0f;
     for (int m = 0; m < FDOH; m++) d += hc[m] * (t[i + m*s] - t[i - (m+1)*s]);
     return d; }
+
+/* ---- CPMLINL (experiment): exact CPML adjoint inside update_adjs/update_adjv ----
+   3D, BACK_PROP_TYPE 1, one device, NOTILE, FP16 0 (clprogram.c, cpml_inline()).
+   Replaces cpml_adj3D.cl and its cpf buffers. The filter of cpml_adj3D.cl along one
+   axis depends only on the coordinate along that axis, so the filtered value of a
+   stencil neighbour is computed where it is used:
+       f = e/K[c] + (b[c]*psit_old + a[c]*e)   in a layer of that axis,
+       f = e                                    elsewhere,
+       f = 0                                    in the halo (the cpf buffers hold zeros there).
+   Each work-item writes psit_new of its own cell. The adjoint memories psi_*r are
+   double buffered (2 halves of PSI_H* floats, Init_OpenCL.c): read half nt&1, write
+   the other, so no work-item overwrites a value that a neighbour still reads.
+   Axis parameters: g coordinate (padded), n length (padded), low: the low layer
+   exists (z: FREESURF==0), full: coefficients on the full grid (index indm+1 in the
+   high layer) or the half grid (indm), pb/ps: psi index = pb + l*ps for layer index l. */
+#if CPMLINL
+#if !NOTILE || NV!=1
+#error "CPMLINL needs NOTILE and one cell per work-item (FP16 0)"
+#endif
+#define PSI_HX (2*NAB*(NYS-2*FDOH)*(NZS-2*FDOH))
+#define PSI_HY (2*NAB*(NX-2*FDOH)*(NZS-2*FDOH))
+#define PSI_HZ (2*NAB*(NX-2*FDOH)*(NYS-2*FDOH))
+#if FREESURF==0
+#define CPI_LOWZ 1
+#else
+#define CPI_LOWZ 0
+#endif
+/* layer index of coordinate g (interior), or -1; *c: index of the coefficients */
+LFUNDEF int cpi_layer(int g, int n, int low, int full, int *c)
+{
+    if (g > n-NAB-FDOH-1){ int l = g-n+NAB+FDOH+NAB; *c = 2*NAB-1-l+full; return l; }
+    if (low && g-FDOH < NAB){ *c = g-FDOH; return g-FDOH; }
+    return -1;
+}
+LFUNDEF float cpi_val(GLOBARG const STO *f, int ind, GLOBARG const float *psi, int pb, int ps,
+                      int g, int n, int low, int full,
+                      GLOBARG const float *K, GLOBARG const float *a, GLOBARG const float *b)
+{
+    if (g < FDOH || g > n-FDOH-1) return 0.0f;
+    float e = ldf(f, ind);
+    int c;
+    int l = cpi_layer(g, n, low, full, &c);
+    if (l < 0) return e;
+    float p = b[c] * psi[pb + l*ps] + a[c] * e;
+    return e / K[c] + p;
+}
+/* no layer and no halo within FDOH of g: the plain derivative */
+#define CPI_CLEAR(g, n, low) ((g)-FDOH >= FDOH + (low)*NAB && (g)+FDOH <= (n)-NAB-FDOH-1)
+LFUNDEF float cpi_tdp(GLOBARG const STO *f, int ind, int s, GLOBARG const float *psi, int pb, int ps,
+                      int g, int n, int low, int full,
+                      GLOBARG const float *K, GLOBARG const float *a, GLOBARG const float *b)
+{
+    if (CPI_CLEAR(g, n, low)) return tdp((LOCID const float *)f, ind, s);
+    const float hc[6] = HCV; float d = 0.0f;
+    for (int m = 0; m < FDOH; m++)
+        d += hc[m] * (cpi_val(f, ind + (m+1)*s, psi, pb, ps, g+m+1, n, low, full, K, a, b)
+                      - cpi_val(f, ind - m*s, psi, pb, ps, g-m, n, low, full, K, a, b));
+    return d;
+}
+LFUNDEF float cpi_tdm(GLOBARG const STO *f, int ind, int s, GLOBARG const float *psi, int pb, int ps,
+                      int g, int n, int low, int full,
+                      GLOBARG const float *K, GLOBARG const float *a, GLOBARG const float *b)
+{
+    if (CPI_CLEAR(g, n, low)) return tdm((LOCID const float *)f, ind, s);
+    const float hc[6] = HCV; float d = 0.0f;
+    for (int m = 0; m < FDOH; m++)
+        d += hc[m] * (cpi_val(f, ind + m*s, psi, pb, ps, g+m, n, low, full, K, a, b)
+                      - cpi_val(f, ind - (m+1)*s, psi, pb, ps, g-m-1, n, low, full, K, a, b));
+    return d;
+}
+/* the memory of the work-item's own cell: psi_new = b*psi_old + a*e */
+LFUNDEF void cpi_upd(float e, GLOBARG const float *psio, GLOBARG float *psin, int pb, int ps,
+                     int g, int n, int low, int full,
+                     GLOBARG const float *a, GLOBARG const float *b)
+{
+    int c;
+    int l = cpi_layer(g, n, low, full, &c);
+    if (l >= 0) psin[pb + l*ps] = b[c] * psio[pb + l*ps] + a[c] * e;
+}
+/* per-cell axis parameters; old and new halves of a psi_*r array */
+#define CPI_AXES \
+    int cpi_pbx = (gidy-FDOH)*(NZS-2*FDOH) + (zt-FDOH), cpi_psx = (NYS-2*FDOH)*(NZS-2*FDOH); \
+    int cpi_pby = (gidx-FDOH)*2*NAB*(NZS-2*FDOH) + (zt-FDOH), cpi_psy = NZS-2*FDOH; \
+    int cpi_pbz = ((gidx-FDOH)*(NYS-2*FDOH) + (gidy-FDOH))*2*NAB, cpi_psz = 1; \
+    int cpi_o = nt & 1, cpi_n = cpi_o ^ 1;
+#define CPI_X(psi) psi + cpi_o*PSI_HX, cpi_pbx, cpi_psx, gidx, NX, 1
+#define CPI_Y(psi) psi + cpi_o*PSI_HY, cpi_pby, cpi_psy, gidy, NYS, 1
+#define CPI_Z(psi) psi + cpi_o*PSI_HZ, cpi_pbz, cpi_psz, zt, NZS, CPI_LOWZ
+#define CPI_UX(psi) psi + cpi_o*PSI_HX, psi + cpi_n*PSI_HX, cpi_pbx, cpi_psx, gidx, NX, 1
+#define CPI_UY(psi) psi + cpi_o*PSI_HY, psi + cpi_n*PSI_HY, cpi_pby, cpi_psy, gidy, NYS, 1
+#define CPI_UZ(psi) psi + cpi_o*PSI_HZ, psi + cpi_n*PSI_HZ, cpi_pbz, cpi_psz, zt, NZS, CPI_LOWZ
+#endif
 
 /* ---- exact CPML adjoint (ABS_TYPE 1, BACK_PROP_TYPE 1) -------------------- */
 /* cpml_adj2D/3D.cl filter the adjoint fields into the cpf buffers only in the

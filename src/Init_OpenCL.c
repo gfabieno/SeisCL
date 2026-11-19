@@ -1133,6 +1133,13 @@ int Init_CUDA(model * m, device ** dev)  {
                     di->ups_adj[j].v2com[di->ups_adj[j].nvcom] = &di->vars_adj[i];
                     di->ups_adj[j].nvcom++;
                 }
+                /* SEISCL_CPMLINL (clprogram.c, cpml_inline): the adjoint CPML
+                   memories are double buffered (header_vec.cl, CPMLINL); the
+                   doubled num_ele makes vars_init zero both halves. */
+                if (cpml_inline(m) && strncmp(di->vars_adj[i].name, "psi_", 4)==0){
+                    di->vars_adj[i].num_ele *= 2;
+                    di->vars_adj[i].cl_var.size *= 2;
+                }
                 __GUARD clbuf_create(di->context_ptr, &di->vars_adj[i].cl_var);
                 if (di->vars[i].to_comm && (m->NUM_DEVICES > 1
                                             || m->NLOCALP >1)) {

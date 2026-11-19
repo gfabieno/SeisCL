@@ -54,6 +54,9 @@ FUNDEF void update_adjv(int offcomm,
                           GLOBARG float * RESTRICT psi_sxx_x,       GLOBARG float * RESTRICT psi_sxy_x,       GLOBARG float * RESTRICT psi_sxy_y,
                           GLOBARG float * RESTRICT psi_sxz_x,       GLOBARG float * RESTRICT psi_sxz_z,       GLOBARG float * RESTRICT psi_syy_y,
                           GLOBARG float * RESTRICT psi_syz_y,       GLOBARG float * RESTRICT psi_syz_z,       GLOBARG float * RESTRICT psi_szz_z,
+                          GLOBARG float * RESTRICT psi_vx_xr,       GLOBARG float * RESTRICT psi_vy_xr,       GLOBARG float * RESTRICT psi_vz_xr,
+                          GLOBARG float * RESTRICT psi_vx_yr,       GLOBARG float * RESTRICT psi_vy_yr,       GLOBARG float * RESTRICT psi_vz_yr,
+                          GLOBARG float * RESTRICT psi_vx_zr,       GLOBARG float * RESTRICT psi_vy_zr,       GLOBARG float * RESTRICT psi_vz_zr,
                           GLOBARG const STO * RESTRICT cpf1,
                           GLOBARG const STO * RESTRICT cpf2,
                           GLOBARG const STO * RESTRICT cpf3,
@@ -327,7 +330,33 @@ FUNDEF void update_adjv(int offcomm,
     for (int c=0; c<NV; c++) d_sxy_y[c] = tdm(lvar, it0+c, sy);
     BARRIER
 #endif
-#if ABS_TYPE==1 && BACK_PROP_TYPE==1
+#if CPMLINL
+    /* exact CPML adjoint of the stress derivatives, in place (header_vec.cl, CPMLINL;
+       replaces cpml_adj_s and cpf1..9 of cpml_adj3D.cl, same filters) */
+    {
+        CPI_AXES
+        d_sxx_xr[0] = cpi_tdp(sxxr, it0, sx, CPI_X(psi_vx_xr), 1, K_x, a_x, b_x);
+        d_sxy_yr[0] = cpi_tdm(sxyr, it0, sy, CPI_Y(psi_vx_yr), 0, K_y_half, a_y_half, b_y_half);
+        d_sxz_zr[0] = cpi_tdm(sxzr, it0, 1,  CPI_Z(psi_vx_zr), 0, K_z_half, a_z_half, b_z_half);
+        d_sxy_xr[0] = cpi_tdm(sxyr, it0, sx, CPI_X(psi_vy_xr), 0, K_x_half, a_x_half, b_x_half);
+        d_syy_yr[0] = cpi_tdp(syyr, it0, sy, CPI_Y(psi_vy_yr), 1, K_y, a_y, b_y);
+        d_syz_zr[0] = cpi_tdm(syzr, it0, 1,  CPI_Z(psi_vy_zr), 0, K_z_half, a_z_half, b_z_half);
+        d_sxz_xr[0] = cpi_tdm(sxzr, it0, sx, CPI_X(psi_vz_xr), 0, K_x_half, a_x_half, b_x_half);
+        d_syz_yr[0] = cpi_tdm(syzr, it0, sy, CPI_Y(psi_vz_yr), 0, K_y_half, a_y_half, b_y_half);
+        d_szz_zr[0] = cpi_tdp(szzr, it0, 1,  CPI_Z(psi_vz_zr), 1, K_z, a_z, b_z);
+        float e_sxx = ldf(sxxr, it0), e_syy = ldf(syyr, it0), e_szz = ldf(szzr, it0);
+        float e_sxy = ldf(sxyr, it0), e_syz = ldf(syzr, it0), e_sxz = ldf(sxzr, it0);
+        cpi_upd(e_sxx, CPI_UX(psi_vx_xr), 1, a_x, b_x);
+        cpi_upd(e_sxy, CPI_UY(psi_vx_yr), 0, a_y_half, b_y_half);
+        cpi_upd(e_sxz, CPI_UZ(psi_vx_zr), 0, a_z_half, b_z_half);
+        cpi_upd(e_sxy, CPI_UX(psi_vy_xr), 0, a_x_half, b_x_half);
+        cpi_upd(e_syy, CPI_UY(psi_vy_yr), 1, a_y, b_y);
+        cpi_upd(e_syz, CPI_UZ(psi_vy_zr), 0, a_z_half, b_z_half);
+        cpi_upd(e_sxz, CPI_UX(psi_vz_xr), 0, a_x_half, b_x_half);
+        cpi_upd(e_syz, CPI_UY(psi_vz_yr), 0, a_y_half, b_y_half);
+        cpi_upd(e_szz, CPI_UZ(psi_vz_zr), 1, a_z, b_z);
+    }
+#elif ABS_TYPE==1 && BACK_PROP_TYPE==1
     load_tile3_cpf(lvar, cpf1, sxxr, tile_z0, tile_y0, tile_x0, tz, ty, tx);
     BARRIER
     for (int c=0; c<NV; c++) d_sxx_xr[c] = tdp(lvar, it0+c, sx);

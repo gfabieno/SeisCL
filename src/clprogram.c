@@ -886,6 +886,29 @@ int prog_arg(clprogram * prog, int i, void * mem, int size){
     return state;
 }
 
+/* Experiment SEISCL_CPMLINL=1 (with SEISCL_NOTILE=1): the exact CPML adjoint
+   is computed inside update_adjs / update_adjv (header_vec.cl, CPMLINL) instead
+   of cpml_adj_v / cpml_adj_s; the adjoint memories psi_*r are double buffered
+   (Init_OpenCL.c) and cpml_adj_* is not launched (time_stepping.c). 3D, one
+   device, FP16 0, back_prop_type 1. The doubled buffers must be covered by the
+   vars_init launch ((N+FDORDER) per dimension); otherwise the experiment is off. */
+int cpml_inline(model * m){
+    static int env = -1;
+    if (env < 0){
+        const char * v = getenv("SEISCL_CPMLINL");
+        const char * t = getenv("SEISCL_NOTILE");
+        const char * p = getenv("SEISCL_PLANE");
+        env = (v && v[0]=='1' && t && t[0]=='1' && !(p && (p[0]=='1' || p[0]=='2'))) ? 1 : 0;
+    }
+    if (!env || m->ND!=3 || m->ABS_TYPE!=1 || m->BACK_PROP_TYPE!=1 || !m->GRADOUT
+        || m->FP16!=0 || m->NUM_DEVICES!=1 || m->NLOCALP!=1 || m->NAB<1)
+        return 0;
+    long a = (long)m->N[0]*m->N[1], b = (long)m->N[0]*m->N[2], c = (long)m->N[1]*m->N[2];
+    long big = a > b ? a : b; big = big > c ? big : c;
+    long cover = (long)(m->N[0]+m->FDORDER)*(m->N[1]+m->FDORDER)*(m->N[2]+m->FDORDER);
+    return 2*2*m->NAB*big <= cover;
+}
+
 int prog_create(model * m,
                 device * dev,
                 clprogram * prog){
@@ -958,6 +981,18 @@ int prog_create(model * m,
             sprintf(build_options[noptions], "-D NOTILE=1");
             noptions++;
             notile = 1;
+            if (cpml_inline(m) && noptions < SEISCL_MAX_BUILD_OPTIONS
+                && (strcmp(prog->name, "update_adjv")==0 || strcmp(prog->name, "update_adjs")==0))
+                sprintf(build_options[noptions++], "-D CPMLINL=1");
+        }
+    }
+    /* cpml_adj_* is not launched under CPMLINL: the adjoint updates must have it */
+    if (cpml_inline(m) && (strcmp(prog->name, "update_adjv")==0 || strcmp(prog->name, "update_adjs")==0)){
+        int found = 0;
+        for (int o=0; o<noptions; o++) found |= strcmp(build_options[o], "-D CPMLINL=1")==0;
+        if (!found){
+            fprintf(stderr, "Error: SEISCL_CPMLINL could not be compiled into %s\n", prog->name);
+            return 1;
         }
     }
     
