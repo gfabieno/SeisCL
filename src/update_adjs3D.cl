@@ -68,6 +68,9 @@ FUNDEF void update_adjs(int offcomm,
                           GLOBARG const float * RESTRICT K_y_half,  GLOBARG const float * RESTRICT a_y_half,  GLOBARG const float * RESTRICT b_y_half,
                           GLOBARG const float * RESTRICT K_z,       GLOBARG const float * RESTRICT a_z,       GLOBARG const float * RESTRICT b_z,
                           GLOBARG const float * RESTRICT K_z_half,  GLOBARG const float * RESTRICT a_z_half,  GLOBARG const float * RESTRICT b_z_half,
+                          GLOBARG const float * RESTRICT Ka_x,      GLOBARG const float * RESTRICT Ka_x_half,
+                          GLOBARG const float * RESTRICT Ka_y,      GLOBARG const float * RESTRICT Ka_y_half,
+                          GLOBARG const float * RESTRICT Ka_z,      GLOBARG const float * RESTRICT Ka_z_half,
                           GLOBARG float * RESTRICT psi_vx_x,        GLOBARG float * RESTRICT psi_vx_y,        GLOBARG float * RESTRICT psi_vx_z,
                           GLOBARG float * RESTRICT psi_vy_x,        GLOBARG float * RESTRICT psi_vy_y,        GLOBARG float * RESTRICT psi_vy_z,
                           GLOBARG float * RESTRICT psi_vz_x,        GLOBARG float * RESTRICT psi_vz_y,        GLOBARG float * RESTRICT psi_vz_z,
@@ -441,15 +444,15 @@ FUNDEF void update_adjs(int offcomm,
         float vzz = d_vzz[c];
         /* exact CPML adjoint of the velocity derivatives, in place (header_vec.cl, CPMLINL;
            replaces cpml_adj_v and cpf1..9 of cpml_adj3D.cl, same filters) */
-        float vxxr = cpi_tdm(vxr, it0, sx, CPI_X(psi_sxx_xr), 0, K_x_half, a_x_half, b_x_half);
-        float vxyr = cpi_tdp(vxr, it0, sy, CPI_Y(psi_sxy_yr), 1, K_y, a_y, b_y);
-        float vxzr = cpi_tdp(vxr, it0, 1,  CPI_Z(psi_sxz_zr), 1, K_z, a_z, b_z);
-        float vyxr = cpi_tdp(vyr, it0, sx, CPI_X(psi_sxy_xr), 1, K_x, a_x, b_x);
-        float vyyr = cpi_tdm(vyr, it0, sy, CPI_Y(psi_syy_yr), 0, K_y_half, a_y_half, b_y_half);
-        float vyzr = cpi_tdp(vyr, it0, 1,  CPI_Z(psi_syz_zr), 1, K_z, a_z, b_z);
-        float vzxr = cpi_tdp(vzr, it0, sx, CPI_X(psi_sxz_xr), 1, K_x, a_x, b_x);
-        float vzyr = cpi_tdp(vzr, it0, sy, CPI_Y(psi_syz_yr), 1, K_y, a_y, b_y);
-        float vzzr = cpi_tdm(vzr, it0, 1,  CPI_Z(psi_szz_zr), 0, K_z_half, a_z_half, b_z_half);
+        float vxxr = cpi_tdm(vxr, it0, sx, CPI_X(psi_sxx_xr), 0, Ka_x_half, b_x_half);
+        float vxyr = cpi_tdp(vxr, it0, sy, CPI_Y(psi_sxy_yr), 1, Ka_y, b_y);
+        float vxzr = cpi_tdp(vxr, it0, 1,  CPI_Z(psi_sxz_zr), 1, Ka_z, b_z);
+        float vyxr = cpi_tdp(vyr, it0, sx, CPI_X(psi_sxy_xr), 1, Ka_x, b_x);
+        float vyyr = cpi_tdm(vyr, it0, sy, CPI_Y(psi_syy_yr), 0, Ka_y_half, b_y_half);
+        float vyzr = cpi_tdp(vyr, it0, 1,  CPI_Z(psi_syz_zr), 1, Ka_z, b_z);
+        float vzxr = cpi_tdp(vzr, it0, sx, CPI_X(psi_sxz_xr), 1, Ka_x, b_x);
+        float vzyr = cpi_tdp(vzr, it0, sy, CPI_Y(psi_syz_yr), 1, Ka_y, b_y);
+        float vzzr = cpi_tdm(vzr, it0, 1,  CPI_Z(psi_szz_zr), 0, Ka_z_half, b_z_half);
 #endif
 
 
@@ -738,16 +741,16 @@ FUNDEF void update_adjs(int offcomm,
 #if CPMLINL
     /* exact CPML adjoint of the velocity derivatives, in place (header_vec.cl, CPMLINL;
        replaces cpml_adj_v and cpf1..9 of cpml_adj3D.cl, same filters), computed where used */
-    vxyyxr=cpi_tdp(vxr, it0, sy, CPI_Y(psi_sxy_yr), 1, K_y, a_y, b_y)
-          +cpi_tdp(vyr, it0, sx, CPI_X(psi_sxy_xr), 1, K_x, a_x, b_x);
-    vyzzyr=cpi_tdp(vyr, it0, 1,  CPI_Z(psi_syz_zr), 1, K_z, a_z, b_z)
-          +cpi_tdp(vzr, it0, sy, CPI_Y(psi_syz_yr), 1, K_y, a_y, b_y);
-    vxzzxr=cpi_tdp(vxr, it0, 1,  CPI_Z(psi_sxz_zr), 1, K_z, a_z, b_z)
-          +cpi_tdp(vzr, it0, sx, CPI_X(psi_sxz_xr), 1, K_x, a_x, b_x);
+    vxyyxr=cpi_tdp(vxr, it0, sy, CPI_Y(psi_sxy_yr), 1, Ka_y, b_y)
+          +cpi_tdp(vyr, it0, sx, CPI_X(psi_sxy_xr), 1, Ka_x, b_x);
+    vyzzyr=cpi_tdp(vyr, it0, 1,  CPI_Z(psi_syz_zr), 1, Ka_z, b_z)
+          +cpi_tdp(vzr, it0, sy, CPI_Y(psi_syz_yr), 1, Ka_y, b_y);
+    vxzzxr=cpi_tdp(vxr, it0, 1,  CPI_Z(psi_sxz_zr), 1, Ka_z, b_z)
+          +cpi_tdp(vzr, it0, sx, CPI_X(psi_sxz_xr), 1, Ka_x, b_x);
     {
-    float vxxr = cpi_tdm(vxr, it0, sx, CPI_X(psi_sxx_xr), 0, K_x_half, a_x_half, b_x_half);
-    float vyyr = cpi_tdm(vyr, it0, sy, CPI_Y(psi_syy_yr), 0, K_y_half, a_y_half, b_y_half);
-    float vzzr = cpi_tdm(vzr, it0, 1,  CPI_Z(psi_szz_zr), 0, K_z_half, a_z_half, b_z_half);
+    float vxxr = cpi_tdm(vxr, it0, sx, CPI_X(psi_sxx_xr), 0, Ka_x_half, b_x_half);
+    float vyyr = cpi_tdm(vyr, it0, sy, CPI_Y(psi_syy_yr), 0, Ka_y_half, b_y_half);
+    float vzzr = cpi_tdm(vzr, it0, 1,  CPI_Z(psi_szz_zr), 0, Ka_z_half, b_z_half);
     vxxyyzzr=vxxr+vyyr+vzzr;
     vyyzzr=vyyr+vzzr;
     vxxzzr=vxxr+vzzr;

@@ -285,6 +285,7 @@ LFUNDEF float tdm(LOCID const float *t, int i, int s)
    axis depends only on the coordinate along that axis, so the filtered value of a
    stencil neighbour is computed where it is used:
        f = e/K[c] + (b[c]*psit_old + a[c]*e)   in a layer of that axis,
+         computed as e*Ka[c] + b[c]*psit_old, Ka = 1/K + a (not bit-identical),
        f = e                                    elsewhere,
        f = 0                                    in the halo (the cpf buffers hold zeros there).
    Each work-item writes psit_new of its own cell. The adjoint memories psi_*r are
@@ -314,38 +315,37 @@ LFUNDEF int cpi_layer(int g, int n, int low, int full, int *c)
 }
 LFUNDEF float cpi_val(GLOBARG const STO *f, int ind, GLOBARG const float *psi, int pb, int ps,
                       int g, int n, int low, int full,
-                      GLOBARG const float *K, GLOBARG const float *a, GLOBARG const float *b)
+                      GLOBARG const float *Ka, GLOBARG const float *b)
 {
     if (g < FDOH || g > n-FDOH-1) return 0.0f;
     float e = ldf(f, ind);
     int c;
     int l = cpi_layer(g, n, low, full, &c);
     if (l < 0) return e;
-    float p = b[c] * psi[pb + l*ps] + a[c] * e;
-    return e / K[c] + p;
+    return e * Ka[c] + b[c] * psi[pb + l*ps];   /* Ka = 1/K + a (CPML_ka) */
 }
 /* no layer and no halo within FDOH of g: the plain derivative */
 #define CPI_CLEAR(g, n, low) ((g)-FDOH >= FDOH + (low)*NAB && (g)+FDOH <= (n)-NAB-FDOH-1)
 LFUNDEF float cpi_tdp(GLOBARG const STO *f, int ind, int s, GLOBARG const float *psi, int pb, int ps,
                       int g, int n, int low, int full,
-                      GLOBARG const float *K, GLOBARG const float *a, GLOBARG const float *b)
+                      GLOBARG const float *Ka, GLOBARG const float *b)
 {
     if (CPI_CLEAR(g, n, low)) return tdp((LOCID const float *)f, ind, s);
     const float hc[6] = HCV; float d = 0.0f;
     for (int m = 0; m < FDOH; m++)
-        d += hc[m] * (cpi_val(f, ind + (m+1)*s, psi, pb, ps, g+m+1, n, low, full, K, a, b)
-                      - cpi_val(f, ind - m*s, psi, pb, ps, g-m, n, low, full, K, a, b));
+        d += hc[m] * (cpi_val(f, ind + (m+1)*s, psi, pb, ps, g+m+1, n, low, full, Ka, b)
+                      - cpi_val(f, ind - m*s, psi, pb, ps, g-m, n, low, full, Ka, b));
     return d;
 }
 LFUNDEF float cpi_tdm(GLOBARG const STO *f, int ind, int s, GLOBARG const float *psi, int pb, int ps,
                       int g, int n, int low, int full,
-                      GLOBARG const float *K, GLOBARG const float *a, GLOBARG const float *b)
+                      GLOBARG const float *Ka, GLOBARG const float *b)
 {
     if (CPI_CLEAR(g, n, low)) return tdm((LOCID const float *)f, ind, s);
     const float hc[6] = HCV; float d = 0.0f;
     for (int m = 0; m < FDOH; m++)
-        d += hc[m] * (cpi_val(f, ind + m*s, psi, pb, ps, g+m, n, low, full, K, a, b)
-                      - cpi_val(f, ind - (m+1)*s, psi, pb, ps, g-m-1, n, low, full, K, a, b));
+        d += hc[m] * (cpi_val(f, ind + m*s, psi, pb, ps, g+m, n, low, full, Ka, b)
+                      - cpi_val(f, ind - (m+1)*s, psi, pb, ps, g-m-1, n, low, full, Ka, b));
     return d;
 }
 /* the three memories of one axis, in the cell's own values (psi_new = b*psi_old + a*e; one layer test,

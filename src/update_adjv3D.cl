@@ -51,6 +51,9 @@ FUNDEF void update_adjv(int offcomm,
                           GLOBARG const float * RESTRICT K_y_half,  GLOBARG const float * RESTRICT a_y_half,  GLOBARG const float * RESTRICT b_y_half,
                           GLOBARG const float * RESTRICT K_z,       GLOBARG const float * RESTRICT a_z,       GLOBARG const float * RESTRICT b_z,
                           GLOBARG const float * RESTRICT K_z_half,  GLOBARG const float * RESTRICT a_z_half,  GLOBARG const float * RESTRICT b_z_half,
+                          GLOBARG const float * RESTRICT Ka_x,      GLOBARG const float * RESTRICT Ka_x_half,
+                          GLOBARG const float * RESTRICT Ka_y,      GLOBARG const float * RESTRICT Ka_y_half,
+                          GLOBARG const float * RESTRICT Ka_z,      GLOBARG const float * RESTRICT Ka_z_half,
                           GLOBARG float * RESTRICT psi_sxx_x,       GLOBARG float * RESTRICT psi_sxy_x,       GLOBARG float * RESTRICT psi_sxy_y,
                           GLOBARG float * RESTRICT psi_sxz_x,       GLOBARG float * RESTRICT psi_sxz_z,       GLOBARG float * RESTRICT psi_syy_y,
                           GLOBARG float * RESTRICT psi_syz_y,       GLOBARG float * RESTRICT psi_syz_z,       GLOBARG float * RESTRICT psi_szz_z,
@@ -601,15 +604,15 @@ FUNDEF void update_adjv(int offcomm,
     /* exact CPML adjoint of the stress derivatives, in place (header_vec.cl, CPMLINL;
        replaces cpml_adj_s and cpf1..9 of cpml_adj3D.cl, same filters) */
     CPI_AXES
-    lvx=((cpi_tdp(sxxr, it0, sx, CPI_X(psi_vx_xr), 1, K_x, a_x, b_x)
-        + cpi_tdm(sxyr, it0, sy, CPI_Y(psi_vx_yr), 0, K_y_half, a_y_half, b_y_half)
-        + cpi_tdm(sxzr, it0, 1,  CPI_Z(psi_vx_zr), 0, K_z_half, a_z_half, b_z_half))*ldf(rip, indp));
-    lvy=((cpi_tdp(syyr, it0, sy, CPI_Y(psi_vy_yr), 1, K_y, a_y, b_y)
-        + cpi_tdm(sxyr, it0, sx, CPI_X(psi_vy_xr), 0, K_x_half, a_x_half, b_x_half)
-        + cpi_tdm(syzr, it0, 1,  CPI_Z(psi_vy_zr), 0, K_z_half, a_z_half, b_z_half))*ldf(rjp, indp));
-    lvz=((cpi_tdp(szzr, it0, 1,  CPI_Z(psi_vz_zr), 1, K_z, a_z, b_z)
-        + cpi_tdm(sxzr, it0, sx, CPI_X(psi_vz_xr), 0, K_x_half, a_x_half, b_x_half)
-        + cpi_tdm(syzr, it0, sy, CPI_Y(psi_vz_yr), 0, K_y_half, a_y_half, b_y_half))*ldf(rkp, indp));
+    lvx=((cpi_tdp(sxxr, it0, sx, CPI_X(psi_vx_xr), 1, Ka_x, b_x)
+        + cpi_tdm(sxyr, it0, sy, CPI_Y(psi_vx_yr), 0, Ka_y_half, b_y_half)
+        + cpi_tdm(sxzr, it0, 1,  CPI_Z(psi_vx_zr), 0, Ka_z_half, b_z_half))*ldf(rip, indp));
+    lvy=((cpi_tdp(syyr, it0, sy, CPI_Y(psi_vy_yr), 1, Ka_y, b_y)
+        + cpi_tdm(sxyr, it0, sx, CPI_X(psi_vy_xr), 0, Ka_x_half, b_x_half)
+        + cpi_tdm(syzr, it0, 1,  CPI_Z(psi_vy_zr), 0, Ka_z_half, b_z_half))*ldf(rjp, indp));
+    lvz=((cpi_tdp(szzr, it0, 1,  CPI_Z(psi_vz_zr), 1, Ka_z, b_z)
+        + cpi_tdm(sxzr, it0, sx, CPI_X(psi_vz_xr), 0, Ka_x_half, b_x_half)
+        + cpi_tdm(syzr, it0, sy, CPI_Y(psi_vz_yr), 0, Ka_y_half, b_y_half))*ldf(rkp, indp));
 #else
     lvx=((sxx_xr + sxy_yr + sxz_zr)*ldf(rip, indp));
     lvy=((syy_yr + sxy_xr + syz_zr)*ldf(rjp, indp));
