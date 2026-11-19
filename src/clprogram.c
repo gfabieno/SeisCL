@@ -986,6 +986,17 @@ int prog_create(model * m,
                 sprintf(build_options[noptions++], "-D CPMLINL=1");
         }
     }
+    /* Experiment: SEISCL_MAXRREG_ADJ=n[,m] caps the registers of update_adjv at n and of
+       update_adjs at m (default n) (NVRTC). */
+    {
+        const char * v = getenv("SEISCL_MAXRREG_ADJ");
+        int nv = v ? atoi(v) : 0, ns = nv;
+        const char * comma = v ? strchr(v, ',') : NULL;
+        if (comma) ns = atoi(comma + 1);
+        int cap = strcmp(prog->name, "update_adjv")==0 ? nv : strcmp(prog->name, "update_adjs")==0 ? ns : 0;
+        if (cap > 0 && noptions < SEISCL_MAX_BUILD_OPTIONS)
+            sprintf(build_options[noptions++], "--maxrregcount=%d", cap);
+    }
     /* cpml_adj_* is not launched under CPMLINL: the adjoint updates must have it */
     if (cpml_inline(m) && (strcmp(prog->name, "update_adjv")==0 || strcmp(prog->name, "update_adjs")==0)){
         int found = 0;

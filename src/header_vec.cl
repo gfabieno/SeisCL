@@ -348,16 +348,31 @@ LFUNDEF float cpi_tdm(GLOBARG const STO *f, int ind, int s, GLOBARG const float 
                       - cpi_val(f, ind - (m+1)*s, psi, pb, ps, g-m-1, n, low, full, K, a, b));
     return d;
 }
-/* the memory of the work-item's own cell: psi_new = b*psi_old + a*e */
-LFUNDEF void cpi_upd(float e, GLOBARG const float *psio, GLOBARG float *psin, int pb, int ps,
-                     int g, int n, int low, int full,
-                     GLOBARG const float *a, GLOBARG const float *b)
+/* the three memories of one axis, in the cell's own values (psi_new = b*psi_old + a*e; one layer test,
+   fields read only in a layer). fullN: field N on the full grid (coefficients a, b) or half (ah, bh). */
+LFUNDEF void cpi_upd_one(GLOBARG const STO *f, int ind, GLOBARG float *psi, int H, int o, int i,
+                         GLOBARG const float *a, GLOBARG const float *b, int c)
+{
+    float e = ldf(f, ind);
+    psi[(o^1)*H + i] = b[c] * psi[o*H + i] + a[c] * e;
+}
+LFUNDEF void cpi_upd3(int ind, int g, int n, int low, int H, int o, int pb, int ps,
+                      GLOBARG const STO *f1, GLOBARG float *p1, int full1,
+                      GLOBARG const STO *f2, GLOBARG float *p2, int full2,
+                      GLOBARG const STO *f3, GLOBARG float *p3, int full3,
+                      GLOBARG const float *a, GLOBARG const float *b,
+                      GLOBARG const float *ah, GLOBARG const float *bh)
 {
     int c;
-    int l = cpi_layer(g, n, low, full, &c);
-    if (l >= 0) psin[pb + l*ps] = b[c] * psio[pb + l*ps] + a[c] * e;
+    int l = cpi_layer(g, n, low, 0, &c);
+    if (l < 0) return;
+    int hi = l != c;                     /* high layer: the full-grid coefficient is c+1 */
+    int i = pb + l*ps;
+    if (full1) cpi_upd_one(f1, ind, p1, H, o, i, a, b, c+hi); else cpi_upd_one(f1, ind, p1, H, o, i, ah, bh, c);
+    if (full2) cpi_upd_one(f2, ind, p2, H, o, i, a, b, c+hi); else cpi_upd_one(f2, ind, p2, H, o, i, ah, bh, c);
+    if (full3) cpi_upd_one(f3, ind, p3, H, o, i, a, b, c+hi); else cpi_upd_one(f3, ind, p3, H, o, i, ah, bh, c);
 }
-/* per-cell axis parameters; old and new halves of a psi_*r array */
+/* per-cell axis parameters; cpi_o: the half of a psi_*r array read this step (the other is written) */
 #define CPI_AXES \
     int cpi_pbx = (gidy-FDOH)*(NZS-2*FDOH) + (zt-FDOH), cpi_psx = (NYS-2*FDOH)*(NZS-2*FDOH); \
     int cpi_pby = (gidx-FDOH)*2*NAB*(NZS-2*FDOH) + (zt-FDOH), cpi_psy = NZS-2*FDOH; \
@@ -366,9 +381,6 @@ LFUNDEF void cpi_upd(float e, GLOBARG const float *psio, GLOBARG float *psin, in
 #define CPI_X(psi) psi + cpi_o*PSI_HX, cpi_pbx, cpi_psx, gidx, NX, 1
 #define CPI_Y(psi) psi + cpi_o*PSI_HY, cpi_pby, cpi_psy, gidy, NYS, 1
 #define CPI_Z(psi) psi + cpi_o*PSI_HZ, cpi_pbz, cpi_psz, zt, NZS, CPI_LOWZ
-#define CPI_UX(psi) psi + cpi_o*PSI_HX, psi + cpi_n*PSI_HX, cpi_pbx, cpi_psx, gidx, NX, 1
-#define CPI_UY(psi) psi + cpi_o*PSI_HY, psi + cpi_n*PSI_HY, cpi_pby, cpi_psy, gidy, NYS, 1
-#define CPI_UZ(psi) psi + cpi_o*PSI_HZ, psi + cpi_n*PSI_HZ, cpi_pbz, cpi_psz, zt, NZS, CPI_LOWZ
 #endif
 
 /* ---- exact CPML adjoint (ABS_TYPE 1, BACK_PROP_TYPE 1) -------------------- */

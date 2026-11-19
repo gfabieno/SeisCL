@@ -301,7 +301,7 @@ FUNDEF void update_adjv(int offcomm,
     it0 = (gidx*NYS + gidy)*NZS + zt; sy = NZS; sx = NZS*NYS;
 #endif
     float d_sxx_x[NV], d_sxx_xr[NV], d_sxy_x[NV], d_sxy_xr[NV], d_sxy_y[NV], d_sxy_yr[NV], d_sxz_x[NV], d_sxz_xr[NV], d_sxz_z[NV], d_sxz_zr[NV], d_syy_y[NV], d_syy_yr[NV], d_syz_y[NV], d_syz_yr[NV], d_syz_z[NV], d_syz_zr[NV], d_szz_z[NV], d_szz_zr[NV];
-#if BACK_PROP_TYPE==1
+#if BACK_PROP_TYPE==1 && !CPMLINL
     load_tile3(lvar, szz, tile_z0, tile_y0, tile_x0, tz, ty, tx);
     BARRIER
     for (int c=0; c<NV; c++) d_szz_z[c] = tdp(lvar, it0+c, 1);
@@ -331,31 +331,7 @@ FUNDEF void update_adjv(int offcomm,
     BARRIER
 #endif
 #if CPMLINL
-    /* exact CPML adjoint of the stress derivatives, in place (header_vec.cl, CPMLINL;
-       replaces cpml_adj_s and cpf1..9 of cpml_adj3D.cl, same filters) */
-    {
-        CPI_AXES
-        d_sxx_xr[0] = cpi_tdp(sxxr, it0, sx, CPI_X(psi_vx_xr), 1, K_x, a_x, b_x);
-        d_sxy_yr[0] = cpi_tdm(sxyr, it0, sy, CPI_Y(psi_vx_yr), 0, K_y_half, a_y_half, b_y_half);
-        d_sxz_zr[0] = cpi_tdm(sxzr, it0, 1,  CPI_Z(psi_vx_zr), 0, K_z_half, a_z_half, b_z_half);
-        d_sxy_xr[0] = cpi_tdm(sxyr, it0, sx, CPI_X(psi_vy_xr), 0, K_x_half, a_x_half, b_x_half);
-        d_syy_yr[0] = cpi_tdp(syyr, it0, sy, CPI_Y(psi_vy_yr), 1, K_y, a_y, b_y);
-        d_syz_zr[0] = cpi_tdm(syzr, it0, 1,  CPI_Z(psi_vy_zr), 0, K_z_half, a_z_half, b_z_half);
-        d_sxz_xr[0] = cpi_tdm(sxzr, it0, sx, CPI_X(psi_vz_xr), 0, K_x_half, a_x_half, b_x_half);
-        d_syz_yr[0] = cpi_tdm(syzr, it0, sy, CPI_Y(psi_vz_yr), 0, K_y_half, a_y_half, b_y_half);
-        d_szz_zr[0] = cpi_tdp(szzr, it0, 1,  CPI_Z(psi_vz_zr), 1, K_z, a_z, b_z);
-        float e_sxx = ldf(sxxr, it0), e_syy = ldf(syyr, it0), e_szz = ldf(szzr, it0);
-        float e_sxy = ldf(sxyr, it0), e_syz = ldf(syzr, it0), e_sxz = ldf(sxzr, it0);
-        cpi_upd(e_sxx, CPI_UX(psi_vx_xr), 1, a_x, b_x);
-        cpi_upd(e_sxy, CPI_UY(psi_vx_yr), 0, a_y_half, b_y_half);
-        cpi_upd(e_sxz, CPI_UZ(psi_vx_zr), 0, a_z_half, b_z_half);
-        cpi_upd(e_sxy, CPI_UX(psi_vy_xr), 0, a_x_half, b_x_half);
-        cpi_upd(e_syy, CPI_UY(psi_vy_yr), 1, a_y, b_y);
-        cpi_upd(e_syz, CPI_UZ(psi_vy_zr), 0, a_z_half, b_z_half);
-        cpi_upd(e_sxz, CPI_UX(psi_vz_xr), 0, a_x_half, b_x_half);
-        cpi_upd(e_syz, CPI_UY(psi_vz_yr), 0, a_y_half, b_y_half);
-        cpi_upd(e_szz, CPI_UZ(psi_vz_zr), 1, a_z, b_z);
-    }
+    /* derivatives computed where they are used (body), to keep few of them live */
 #elif ABS_TYPE==1 && BACK_PROP_TYPE==1
     load_tile3_cpf(lvar, cpf1, sxxr, tile_z0, tile_y0, tile_x0, tz, ty, tx);
     BARRIER
@@ -438,6 +414,7 @@ FUNDEF void update_adjv(int offcomm,
         if (!INTERIOR_Z(gidz)) continue;              // halo cell of an aligned pair
         int indp = ((gidx-FDOH)*(NYS-2*FDOH) + (gidy-FDOH))*(NZS-2*FDOH) + (gidz-FDOH);
         int indv = (gidx*NYS + gidy)*NZS + gidz;
+#if !CPMLINL
         float sxx_x = d_sxx_x[c];
         float sxx_xr = d_sxx_xr[c];
         float sxy_x = d_sxy_x[c];
@@ -456,15 +433,23 @@ FUNDEF void update_adjv(int offcomm,
         float syz_zr = d_syz_zr[c];
         float szz_z = d_szz_z[c];
         float szz_zr = d_szz_zr[c];
+#endif
 
 
 // Backpropagate the forward velocity
 #if BACK_PROP_TYPE==1
     {
         float vxold = ldf(vx, indv), vyold = ldf(vy, indv), vzold = ldf(vz, indv);
+#if CPMLINL
+        #define FL(f) ((LOCID const float *)(f))
+        lvx=((tdp(FL(sxx), it0, sx) + tdm(FL(sxy), it0, sy) + tdm(FL(sxz), it0, 1))*ldf(rip, indp));
+        lvy=((tdp(FL(syy), it0, sy) + tdm(FL(sxy), it0, sx) + tdm(FL(syz), it0, 1))*ldf(rjp, indp));
+        lvz=((tdp(FL(szz), it0, 1) + tdm(FL(sxz), it0, sx) + tdm(FL(syz), it0, sy))*ldf(rkp, indp));
+#else
         lvx=((sxx_x + sxy_y + sxz_z)*ldf(rip, indp));
         lvy=((syy_y + sxy_x + syz_z)*ldf(rjp, indp));
         lvz=((szz_z + sxz_x + syz_y)*ldf(rkp, indp));
+#endif
 
         stf(vx, indv, ldf(vx, indv) - (lvx));
         stf(vy, indv, ldf(vy, indv) - (lvy));
@@ -612,9 +597,24 @@ FUNDEF void update_adjv(int offcomm,
 #endif
 
     // Update adjoint velocities
+#if CPMLINL
+    /* exact CPML adjoint of the stress derivatives, in place (header_vec.cl, CPMLINL;
+       replaces cpml_adj_s and cpf1..9 of cpml_adj3D.cl, same filters) */
+    CPI_AXES
+    lvx=((cpi_tdp(sxxr, it0, sx, CPI_X(psi_vx_xr), 1, K_x, a_x, b_x)
+        + cpi_tdm(sxyr, it0, sy, CPI_Y(psi_vx_yr), 0, K_y_half, a_y_half, b_y_half)
+        + cpi_tdm(sxzr, it0, 1,  CPI_Z(psi_vx_zr), 0, K_z_half, a_z_half, b_z_half))*ldf(rip, indp));
+    lvy=((cpi_tdp(syyr, it0, sy, CPI_Y(psi_vy_yr), 1, K_y, a_y, b_y)
+        + cpi_tdm(sxyr, it0, sx, CPI_X(psi_vy_xr), 0, K_x_half, a_x_half, b_x_half)
+        + cpi_tdm(syzr, it0, 1,  CPI_Z(psi_vy_zr), 0, K_z_half, a_z_half, b_z_half))*ldf(rjp, indp));
+    lvz=((cpi_tdp(szzr, it0, 1,  CPI_Z(psi_vz_zr), 1, K_z, a_z, b_z)
+        + cpi_tdm(sxzr, it0, sx, CPI_X(psi_vz_xr), 0, K_x_half, a_x_half, b_x_half)
+        + cpi_tdm(syzr, it0, sy, CPI_Y(psi_vz_yr), 0, K_y_half, a_y_half, b_y_half))*ldf(rkp, indp));
+#else
     lvx=((sxx_xr + sxy_yr + sxz_zr)*ldf(rip, indp));
     lvy=((syy_yr + sxy_xr + syz_zr)*ldf(rjp, indp));
     lvz=((szz_zr + sxz_xr + syz_yr)*ldf(rkp, indp));
+#endif
     stf(vxr, indv, ldf(vxr, indv) + (lvx));
     stf(vyr, indv, ldf(vyr, indv) + (lvy));
     stf(vzr, indv, ldf(vzr, indv) + (lvz));
@@ -715,6 +715,16 @@ FUNDEF void update_adjv(int offcomm,
     }
     #endif
 
+#if CPMLINL
+    {   /* the memory of the cell's own values: psi_new = b*psi_old + a*e */
+        cpi_upd3(it0, gidx, NX, 1, PSI_HX, cpi_o, cpi_pbx, cpi_psx, sxxr, psi_vx_xr, 1, sxyr, psi_vy_xr, 0,
+                 sxzr, psi_vz_xr, 0, a_x, b_x, a_x_half, b_x_half);
+        cpi_upd3(it0, gidy, NYS, 1, PSI_HY, cpi_o, cpi_pby, cpi_psy, sxyr, psi_vx_yr, 0, syyr, psi_vy_yr, 1,
+                 syzr, psi_vz_yr, 0, a_y, b_y, a_y_half, b_y_half);
+        cpi_upd3(it0, zt, NZS, CPI_LOWZ, PSI_HZ, cpi_o, cpi_pbz, cpi_psz, sxzr, psi_vx_zr, 0, syzr, psi_vy_zr, 0,
+                 szzr, psi_vz_zr, 1, a_z, b_z, a_z_half, b_z_half);
+    }
+#endif
 #if HOUT==1
     Hrho[inp])+= pown(ldf(vx, indv),2)+pown(ldf(vy, indv),2)+pown(ldf(vz, indv),2);
 #endif
