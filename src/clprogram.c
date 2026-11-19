@@ -975,6 +975,26 @@ int prog_create(model * m,
         }
     }
 
+    /* Experiment: SEISCL_PLANE=1 [SEISCL_PX=n] (make_plane.py): 3D update and
+       adjoint kernels with (z, y) planes in shared memory, marching along x.
+       The work group (SEISCL_LSIZE=z,y,1) sets the plane size. */
+    {
+        const char * v = getenv("SEISCL_PLANE");
+        if (v && v[0]=='1' && m->ND==3 && m->FP16==0 && m->NUM_DEVICES==1
+            && m->NLOCALP==1 && noptions+4 <= SEISCL_MAX_BUILD_OPTIONS
+            && (strcmp(prog->name, "update_v")==0 || strcmp(prog->name, "update_s")==0
+                || strcmp(prog->name, "update_adjv")==0 || strcmp(prog->name, "update_adjs")==0)){
+            const char * px = getenv("SEISCL_PX");
+            sprintf(build_options[noptions++], "-D PLANE=1");
+            sprintf(build_options[noptions++], "-D PX=%d", px ? atoi(px) : 16);
+            sprintf(build_options[noptions++], "-D PLZ=%d", (int)(*prog).lsize[0]);
+            sprintf(build_options[noptions++], "-D PLY=%d", (int)(*prog).lsize[1]);
+            if (getenv("SEISCL_PLMINB") && noptions < SEISCL_MAX_BUILD_OPTIONS)
+                sprintf(build_options[noptions++], "-D PLMINB=%d", atoi(getenv("SEISCL_PLMINB")));
+            notile = 1;     /* static shared memory only */
+        }
+    }
+
     state = compile((*prog).src,
                     (*prog).prog,
                     &(*prog).module,
