@@ -742,25 +742,10 @@ int Init_CUDA(model * m, device ** dev)  {
                 GMALLOC(di->ups_f[i].v2com,m->nvars*sizeof(variable*));
             }
             
-            /* Experiment SEISCL_PIPE (clprogram.c): the forward update kernels
-               march SEISCL_PX cells along x per work-item. */
-            int pipe_px = 0;
-            {
-                const char * v = getenv("SEISCL_PIPE");
-                const char * vp = getenv("SEISCL_PLANE");
-                const char * px = getenv("SEISCL_PX");
-                if (((v && v[0]=='1') || (vp && (vp[0]=='1' || vp[0]=='2'))) && m->ND==3 && m->FP16==0
-                    && m->NUM_DEVICES==1 && m->NLOCALP==1 && workdim==3)
-                    pipe_px = px ? atoi(px) : 16;
-            }
             for (i=0;i<m->nupdates;i++){
                 for (j=0;j<workdim;j++){
                     di->ups_f[i].center.wdim=workdim;
                     di->ups_f[i].center.gsize[j]=gsize[j];
-                    if (pipe_px > 0 && j==2){
-                        size_t nxc = (gsize[2] + pipe_px - 1)/pipe_px;
-                        di->ups_f[i].center.gsize[2] = nxc + (lsize[2]-nxc%lsize[2])%lsize[2];
-                    }
                     di->ups_f[i].center.lsize[j]=lsize[j];
                     di->ups_f[i].com1.wdim=workdim;
                     di->ups_f[i].com1.gsize[j]=gsize_com[j];
@@ -793,12 +778,6 @@ int Init_CUDA(model * m, device ** dev)  {
                     for (j=0;j<workdim;j++){
                         di->ups_adj[i].center.wdim=workdim;
                         di->ups_adj[i].center.gsize[j]=gsize[j];
-                        if (j==2 && getenv("SEISCL_PLANE") && (getenv("SEISCL_PLANE")[0]=='1' || getenv("SEISCL_PLANE")[0]=='2')
-                            && m->ND==3 && m->FP16==0 && m->NUM_DEVICES==1 && m->NLOCALP==1){
-                            int ppx = getenv("SEISCL_PX") ? atoi(getenv("SEISCL_PX")) : 16;
-                            size_t nxc = (gsize[2] + ppx - 1)/ppx;
-                            di->ups_adj[i].center.gsize[2] = nxc + (lsize[2]-nxc%lsize[2])%lsize[2];
-                        }
                         di->ups_adj[i].center.lsize[j]=lsize[j];
                         di->ups_adj[i].com1.wdim=workdim;
                         di->ups_adj[i].com1.gsize[j]=gsize_com[j];

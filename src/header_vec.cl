@@ -44,12 +44,6 @@
 #ifndef CPMLINL
 #define CPMLINL 0     /* experiment: CPML adjoint inside the 3D adjoint updates */
 #endif
-#ifndef PLANE
-#define PLANE 0       /* experiment: 3D update kernels, make_plane.py */
-#endif
-#ifndef PIPE
-#define PIPE 0        /* experiment: update_v3D/update_s3D, make_pipe.py */
-#endif
 #if FP16==2
 #define STO half
 #else
@@ -436,6 +430,17 @@ LFUNDEF void cpi_upd3(int ind, int g, int n, int low, int H, int o, int pb, int 
 #define RAW_BOX3(z0,z1,y0,y1,x0,x1) (RAW_BOX2(z0,z1,x0,x1) && (y0)>=CPML_YLO && (y1)<=CPML_YHI)
 #define CPF_BOX3(z0,z1,y0,y1,x0,x1) (CPF_BOX2(z0,z1,x0,x1) || (y1)<=CPML_YLO || (y0)>=CPML_YHI)
 #endif
+/* Without tiles (NOTILE): decided per work-item. A work-item (cells z..z+NV-1 at x, y) reads the
+   field itself when its stencil box is RAW (NT_RAW*), the cpf buffer otherwise. The cpf cells such a
+   reader can reach lie within 2*FDOH+NV-1 (z) and 2*FDOH (x, y) of a layer or of the halo, so
+   cpml_adj_* writes only there (NT_SKIP*: no reader needs this cell). */
+#define NT_MZ (2*FDOH+NV-1)
+#define NT_RAW2(z,x) RAW_BOX2((z)-FDOH, (z)+NV+FDOH, (x)-FDOH, (x)+FDOH+1)
+#define NT_SKIP2(z,x) RAW_BOX2((z)-NT_MZ, (z)+NT_MZ+1, (x)-2*FDOH, (x)+2*FDOH+1)
+#if ND==3
+#define NT_RAW3(z,y,x) RAW_BOX3((z)-FDOH, (z)+NV+FDOH, (y)-FDOH, (y)+FDOH+1, (x)-FDOH, (x)+FDOH+1)
+#define NT_SKIP3(z,y,x) RAW_BOX3((z)-NT_MZ, (z)+NT_MZ+1, (y)-2*FDOH, (y)+2*FDOH+1, (x)-2*FDOH, (x)+2*FDOH+1)
+#endif
 
 /* NV values at element i of cpf (where sel(c) is true) or of the field a. */
 #define LDN_CPF(cpf, a, i, v, sel) do{ \
@@ -510,17 +515,11 @@ LFUNDEF void load_tile2_cpf(LOCID float *tile, GLOBARG const STO *cpf, GLOBARG c
 #define BARRIER
 #define load_tile2(t, a, z0, x0, tz, tx) ((t) = (const float *)(a))
 #define load_tile3(t, a, z0, y0, x0, tz, ty, tx) ((t) = (const float *)(a))
-/* the CPML filter kernels then write the filtered copies everywhere (as in 3D) */
-#define load_tile2_cpf(t, cpf, a, z0, x0, tz, tx) ((t) = (const float *)(cpf))
-#define load_tile3_cpf(t, cpf, a, z0, y0, x0, tz, ty, tx) ((t) = (const float *)(cpf))
+/* exact CPML adjoint: the field itself or the filtered copy, per work-item (NT_RAW*; uses the
+   kernel's zt, gidy, gidx) */
+#define load_tile2_cpf(t, cpf, a, z0, x0, tz, tx) \
+    ((t) = NT_RAW2(zt, gidx) ? (const float *)(a) : (const float *)(cpf))
+#define load_tile3_cpf(t, cpf, a, z0, y0, x0, tz, ty, tx) \
+    ((t) = NT_RAW3(zt, gidy, gidx) ? (const float *)(a) : (const float *)(cpf))
 #endif
 
-/* PLANE (experiment): tell the compiler the work-group size and ask for PLMINB
-   work groups per SM, which caps the registers (65536 / (PLMINB * PLZ*PLY)). */
-#if PLANE && !defined(__OPENCL_VERSION__)
-#ifndef PLMINB
-#define PLMINB 2
-#endif
-#undef FUNDEF
-#define FUNDEF extern "C" __global__ __launch_bounds__(PLZ*PLY, PLMINB)
-#endif

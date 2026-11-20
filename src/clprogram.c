@@ -886,22 +886,36 @@ int prog_arg(clprogram * prog, int i, void * mem, int size){
     return state;
 }
 
-/* Experiment SEISCL_CPMLINL=1 (with SEISCL_NOTILE=1): the exact CPML adjoint
-   is computed inside update_adjs / update_adjv (header_vec.cl, CPMLINL) instead
-   of cpml_adj_v / cpml_adj_s; the adjoint memories psi_*r are double buffered
-   (Init_OpenCL.c) and cpml_adj_* is not launched (time_stepping.c). 3D, one
-   device, FP16 0, back_prop_type 1. The doubled buffers must be covered by the
-   vars_init launch ((N+FDORDER) per dimension); otherwise the experiment is off. */
+/* Kernel settings measured fastest on Pascal and Ampere GPUs (notes: perf-shared-memory-pipeline).
+   Each one is on by default where it applies; SEISCL_<NAME>=0 turns it off.
+   * NOTILE: update and adjoint kernels without shared-memory tiles (header_vec.cl). CUDA, one
+     device, FP16 0 or 1. The exact CPML adjoint then reads the field itself where the stencil
+     box of a work-item is outside the layers, the filtered copy elsewhere (NT_RAW*, NT_SKIP*).
+   * CPMLINL: the exact CPML adjoint is computed inside update_adjs / update_adjv (header_vec.cl)
+     instead of cpml_adj_v / cpml_adj_s; the adjoint memories psi_*r are double buffered
+     (Init_OpenCL.c) and cpml_adj_* is not launched (time_stepping.c). 3D, NOTILE, FP16 0,
+     back_prop_type 1. The doubled buffers must be covered by the vars_init launch
+     ((N+FDORDER) per dimension); otherwise it is off.
+   * MAXRREG_ADJ: under CPMLINL, at most 56 registers for update_adjv / update_adjs on compute
+     capability 6.x (Pascal); SEISCL_MAXRREG_ADJ=n[,m] sets n for update_adjv, m for update_adjs. */
+static int env_on(const char * name){
+    const char * v = getenv(name);
+    return !(v && v[0]=='0');
+}
+int notile_on(model * m){
+#ifdef __SEISCL__
+    return 0;
+#else
+    static int env = -1;
+    if (env < 0) env = env_on("SEISCL_NOTILE");
+    return env && m->FP16 < 2 && m->NUM_DEVICES==1 && m->NLOCALP==1;
+#endif
+}
 int cpml_inline(model * m){
     static int env = -1;
-    if (env < 0){
-        const char * v = getenv("SEISCL_CPMLINL");
-        const char * t = getenv("SEISCL_NOTILE");
-        const char * p = getenv("SEISCL_PLANE");
-        env = (v && v[0]=='1' && t && t[0]=='1' && !(p && (p[0]=='1' || p[0]=='2'))) ? 1 : 0;
-    }
-    if (!env || m->ND!=3 || m->ABS_TYPE!=1 || m->BACK_PROP_TYPE!=1 || !m->GRADOUT
-        || m->FP16!=0 || m->NUM_DEVICES!=1 || m->NLOCALP!=1 || m->NAB<1)
+    if (env < 0) env = env_on("SEISCL_CPMLINL");
+    if (!env || !notile_on(m) || m->ND!=3 || m->ABS_TYPE!=1 || m->BACK_PROP_TYPE!=1 || !m->GRADOUT
+        || m->FP16!=0 || m->NAB<1)
         return 0;
     long a = (long)m->N[0]*m->N[1], b = (long)m->N[0]*m->N[2], c = (long)m->N[1]*m->N[2];
     long big = a > b ? a : b; big = big > c ? big : c;
@@ -969,30 +983,29 @@ int prog_create(model * m,
                 SEISCL_MAX_BUILD_OPTIONS);
         return 1;
     }
-    /* Experiment: SEISCL_NOTILE=1 compiles update_v / update_s without shared
-       tiles (header_vec.cl, NOTILE), float storage only. */
+    /* No shared tiles (notile_on), the CPML adjoint inside the adjoint updates (cpml_inline) and the
+       register cap of the adjoint updates on Pascal: see notile_on above. */
     int notile = 0;
-    {
-        const char * v = getenv("SEISCL_NOTILE");
-        if (v && v[0]=='1' && m->FP16<2 && noptions < SEISCL_MAX_BUILD_OPTIONS
-            && (strcmp(prog->name, "update_v")==0 || strcmp(prog->name, "update_s")==0
-                || strcmp(prog->name, "update_adjv")==0 || strcmp(prog->name, "update_adjs")==0
-                || strcmp(prog->name, "cpml_adj_v")==0 || strcmp(prog->name, "cpml_adj_s")==0)){
-            sprintf(build_options[noptions], "-D NOTILE=1");
-            noptions++;
-            notile = 1;
-            if (cpml_inline(m) && noptions < SEISCL_MAX_BUILD_OPTIONS
-                && (strcmp(prog->name, "update_adjv")==0 || strcmp(prog->name, "update_adjs")==0))
-                sprintf(build_options[noptions++], "-D CPMLINL=1");
-        }
+    if (notile_on(m) && !dev->LOCAL_OFF && noptions < SEISCL_MAX_BUILD_OPTIONS
+        && (strcmp(prog->name, "update_v")==0 || strcmp(prog->name, "update_s")==0
+            || strcmp(prog->name, "update_adjv")==0 || strcmp(prog->name, "update_adjs")==0
+            || strcmp(prog->name, "cpml_adj_v")==0 || strcmp(prog->name, "cpml_adj_s")==0)){
+        sprintf(build_options[noptions++], "-D NOTILE=1");
+        notile = 1;
+        if (cpml_inline(m) && noptions < SEISCL_MAX_BUILD_OPTIONS
+            && (strcmp(prog->name, "update_adjv")==0 || strcmp(prog->name, "update_adjs")==0))
+            sprintf(build_options[noptions++], "-D CPMLINL=1");
     }
-    /* Experiment: SEISCL_MAXRREG_ADJ=n[,m] caps the registers of update_adjv at n and of
-       update_adjs at m (default n) (NVRTC). */
     {
         const char * v = getenv("SEISCL_MAXRREG_ADJ");
-        int nv = v ? atoi(v) : 0, ns = nv;
-        const char * comma = v ? strchr(v, ',') : NULL;
-        if (comma) ns = atoi(comma + 1);
+        int nv = 0, ns = 0;
+        if (v){
+            nv = ns = atoi(v);
+            const char * comma = strchr(v, ',');
+            if (comma) ns = atoi(comma + 1);
+        }
+        else if (cpml_inline(m) && dev->cuda_arc[0] == 6)
+            nv = ns = 56;
         int cap = strcmp(prog->name, "update_adjv")==0 ? nv : strcmp(prog->name, "update_adjs")==0 ? ns : 0;
         if (cap > 0 && noptions < SEISCL_MAX_BUILD_OPTIONS)
             sprintf(build_options[noptions++], "--maxrregcount=%d", cap);
@@ -1007,40 +1020,6 @@ int prog_create(model * m,
         }
     }
     
-    /* Experiment: SEISCL_PIPE=1 [SEISCL_PX=n] marches n cells along x per
-       work-item in update_v / update_s (3D, FP16 0, one device; make_pipe.py). */
-    {
-        const char * v = getenv("SEISCL_PIPE");
-        if (v && (v[0]=='1' || v[0]=='2') && m->ND==3 && m->FP16==0 && m->NUM_DEVICES==1
-            && m->NLOCALP==1 && noptions+2 <= SEISCL_MAX_BUILD_OPTIONS
-            && (strcmp(prog->name, "update_v")==0 || strcmp(prog->name, "update_s")==0)){
-            const char * px = getenv("SEISCL_PX");
-            sprintf(build_options[noptions++], "-D PIPE=1");
-            sprintf(build_options[noptions++], "-D PX=%d", px ? atoi(px) : 16);
-            notile = 1;     /* no shared memory either */
-        }
-    }
-
-    /* Experiment: SEISCL_PLANE=1 [SEISCL_PX=n] (make_plane.py): 3D update and
-       adjoint kernels with (z, y) planes in shared memory, marching along x.
-       The work group (SEISCL_LSIZE=z,y,1) sets the plane size. */
-    {
-        const char * v = getenv("SEISCL_PLANE");
-        if (v && (v[0]=='1' || v[0]=='2') && m->ND==3 && m->FP16==0 && m->NUM_DEVICES==1
-            && m->NLOCALP==1 && noptions+4 <= SEISCL_MAX_BUILD_OPTIONS
-            && (strcmp(prog->name, "update_v")==0 || strcmp(prog->name, "update_s")==0
-                || strcmp(prog->name, "update_adjv")==0 || strcmp(prog->name, "update_adjs")==0)){
-            const char * px = getenv("SEISCL_PX");
-            sprintf(build_options[noptions++], "-D PLANE=%c", v[0]);   /* 2: no shared memory */
-            sprintf(build_options[noptions++], "-D PX=%d", px ? atoi(px) : 16);
-            sprintf(build_options[noptions++], "-D PLZ=%d", (int)(*prog).lsize[0]);
-            sprintf(build_options[noptions++], "-D PLY=%d", (int)(*prog).lsize[1]);
-            if (getenv("SEISCL_PLMINB") && noptions < SEISCL_MAX_BUILD_OPTIONS)
-                sprintf(build_options[noptions++], "-D PLMINB=%d", atoi(getenv("SEISCL_PLMINB")));
-            notile = 1;     /* static shared memory only */
-        }
-    }
-
     state = compile((*prog).src,
                     (*prog).prog,
                     &(*prog).module,

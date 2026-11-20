@@ -74,133 +74,6 @@ FUNDEF void update_s(int offcomm,  int nt,
     
 // If we use local memory
 
-#if PLANE
-    /* PLANE (experiment, make_plane.py): 2-D work group in (z, y) marching PX cells along x; per phase
-       the (z, y) planes of its fields in shared memory, 1 barrier per phase; x-derivatives in place. */
-#define PB_MAX(a, b) ((a) > (b) ? (a) : (b))
-#define PLANE_HALF (PB_MAX(0, ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH))))
-#if PLANE==1
-    __shared__ float plane_buf[2*PLANE_HALF];
-#endif
-    int tid = LID0 + PLZ*LID1;
-    int z00 = Z0 + GRP0*PLZ, y00 = GRP1*PLY + FDOH;
-    int zt = z00 + LID0;
-    int gidy = y00 + LID1;
-    int gidx0 = GRP2*PX + FDOH + offcomm;
-    int plane_active = (zt <= NZS-FDOH-1 && gidy <= NYS-FDOH-1);
-    int ph = 0;
-    #pragma unroll 1
-    for (int ix=0; ix<PX; ix++){
-        int gidx = gidx0 + ix;
-#if COMM12==0
-        if ((gidx-offcomm) > (NX-FDOH-1-LCOMM)) break;     /* same for the whole work group */
-#else
-        if (gidx > NX-FDOH-1) break;
-#endif
-        int itg = (gidx*NYS + gidy)*NZS + zt;
-        float d_vxx[NV], d_vxy[NV], d_vxz[NV], d_vyx[NV], d_vyy[NV], d_vyz[NV], d_vzx[NV], d_vzy[NV], d_vzz[NV];
-        {   /* phase: vz, vy, vx */
-#if PLANE==1
-            LOCID float * pb = plane_buf + (ph & 1) * PLANE_HALF; ph++;
-            for (int i = tid; i < ((PLZ+2*FDOH)*(PLY+2*FDOH)); i += PLZ*PLY){
-                int lz = i % (PLZ+2*FDOH), ly = i / (PLZ+2*FDOH);
-                int gz = z00 - FDOH + lz, gy = y00 - FDOH + ly;
-                pb[0 + i] = (gz >= 0 && gz < NZS && gy >= 0 && gy < NYS) ? ldf(vz, (gidx*NYS + gy)*NZS + gz) : 0.0f;
-            }
-            for (int i = tid; i < ((PLZ+2*FDOH)*(PLY+2*FDOH)); i += PLZ*PLY){
-                int lz = i % (PLZ+2*FDOH), ly = i / (PLZ+2*FDOH);
-                int gz = z00 - FDOH + lz, gy = y00 - FDOH + ly;
-                pb[0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + i] = (gz >= 0 && gz < NZS && gy >= 0 && gy < NYS) ? ldf(vy, (gidx*NYS + gy)*NZS + gz) : 0.0f;
-            }
-            for (int i = tid; i < ((PLZ+2*FDOH)*(PLY+2*FDOH)); i += PLZ*PLY){
-                int lz = i % (PLZ+2*FDOH), ly = i / (PLZ+2*FDOH);
-                int gz = z00 - FDOH + lz, gy = y00 - FDOH + ly;
-                pb[0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + i] = (gz >= 0 && gz < NZS && gy >= 0 && gy < NYS) ? ldf(vx, (gidx*NYS + gy)*NZS + gz) : 0.0f;
-            }
-            BARRIER
-#endif
-            if (plane_active){
-#if PLANE==2
-                d_vzx[0] = tdp((LOCID const float *)vz, itg, NZS*NYS);
-                d_vzy[0] = tdp((LOCID const float *)vz, itg, NZS);
-                d_vzz[0] = tdm((LOCID const float *)vz, itg, 1);
-                d_vyx[0] = tdp((LOCID const float *)vy, itg, NZS*NYS);
-                d_vyy[0] = tdm((LOCID const float *)vy, itg, NZS);
-                d_vyz[0] = tdp((LOCID const float *)vy, itg, 1);
-                d_vxx[0] = tdm((LOCID const float *)vx, itg, NZS*NYS);
-                d_vxy[0] = tdp((LOCID const float *)vx, itg, NZS);
-                d_vxz[0] = tdp((LOCID const float *)vx, itg, 1);
-#else
-                d_vzx[0] = tdp((LOCID const float *)vz, itg, NZS*NYS);
-                d_vzy[0] = tdp(pb + 0, (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, (PLZ+2*FDOH));
-                d_vzz[0] = tdm(pb + 0, (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, 1);
-                d_vyx[0] = tdp((LOCID const float *)vy, itg, NZS*NYS);
-                d_vyy[0] = tdm(pb + 0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)), (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, (PLZ+2*FDOH));
-                d_vyz[0] = tdp(pb + 0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)), (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, 1);
-                d_vxx[0] = tdm((LOCID const float *)vx, itg, NZS*NYS);
-                d_vxy[0] = tdp(pb + 0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)), (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, (PLZ+2*FDOH));
-                d_vxz[0] = tdp(pb + 0 + ((PLZ+2*FDOH)*(PLY+2*FDOH)) + ((PLZ+2*FDOH)*(PLY+2*FDOH)), (LID1+FDOH)*(PLZ+2*FDOH) + LID0+FDOH, 1);
-#endif
-            }
-        }
-#elif PIPE
-    /* PIPE (experiment, make_pipe.py): 2-D work group in (z, y), each work-item
-       marches PX cells along x with the x-stencil values in registers. */
-    int gidy = GRP1*LSZ1 + LID1 + FDOH;
-    int zt = Z0 + GRP0*LSZ0 + LID0;
-    int gidx0 = (GRP2*LSZ2 + LID2)*PX + FDOH + offcomm;
-    if (zt > NZS-FDOH-1 || gidy > NYS-FDOH-1) return;
-    const int sy = NZS, sx = NZS*NYS;
-    const float hcp[6] = HCV;
-    float d_vxx[1], d_vyx[1], d_vzx[1], d_vxy[1], d_vxz[1], d_vyy[1], d_vyz[1], d_vzy[1], d_vzz[1];
-    float w_vx[2*FDOH+1];
-    float w_vy[2*FDOH+1];
-    float w_vz[2*FDOH+1];
-    {
-        int ib = (gidx0*NYS + gidy)*NZS + zt;
-        #pragma unroll
-        for (int k=0; k<2*FDOH; k++){
-            w_vx[k+1] = ldf(vx, ib + (k-FDOH)*sx);
-            w_vy[k+1] = ldf(vy, ib + (k-FDOH)*sx);
-            w_vz[k+1] = ldf(vz, ib + (k-FDOH)*sx);
-        }
-    }
-    for (int ix=0; ix<PX; ix++){
-        int gidx = gidx0 + ix;
-#if COMM12==0
-        if ((gidx-offcomm) > (NX-FDOH-1-LCOMM)) break;
-#else
-        if (gidx > NX-FDOH-1) break;
-#endif
-        int it0 = (gidx*NYS + gidy)*NZS + zt;
-        #pragma unroll
-        for (int k=0; k<2*FDOH; k++){
-            w_vx[k] = w_vx[k+1];
-            w_vy[k] = w_vy[k+1];
-            w_vz[k] = w_vz[k+1];
-        }
-        w_vx[2*FDOH] = ldf(vx, it0 + FDOH*sx);
-        w_vy[2*FDOH] = ldf(vy, it0 + FDOH*sx);
-        w_vz[2*FDOH] = ldf(vz, it0 + FDOH*sx);
-        { float s = 0.0f;
-          #pragma unroll
-          for (int m=0; m<FDOH; m++) s += hcp[m] * (w_vx[FDOH+m] - w_vx[FDOH-m-1]);
-          d_vxx[0] = s; }
-        { float s = 0.0f;
-          #pragma unroll
-          for (int m=0; m<FDOH; m++) s += hcp[m] * (w_vy[FDOH+m+1] - w_vy[FDOH-m]);
-          d_vyx[0] = s; }
-        { float s = 0.0f;
-          #pragma unroll
-          for (int m=0; m<FDOH; m++) s += hcp[m] * (w_vz[FDOH+m+1] - w_vz[FDOH-m]);
-          d_vzx[0] = s; }
-        d_vxy[0] = tdp((const float *)vx, it0, sy);
-        d_vxz[0] = tdp((const float *)vx, it0, 1);
-        d_vyy[0] = tdm((const float *)vy, it0, sy);
-        d_vyz[0] = tdp((const float *)vy, it0, 1);
-        d_vzy[0] = tdp((const float *)vz, it0, sy);
-        d_vzz[0] = tdm((const float *)vz, it0, 1);
-#else
     int gidy = GRP1*LSZ1 + LID1 + FDOH;
     int gidx = GRP2*LSZ2 + LID2 + FDOH + offcomm;
     int zt = Z0 + NV*(GRP0*LSZ0 + LID0);
@@ -244,10 +117,6 @@ FUNDEF void update_s(int offcomm,  int nt,
     if (zt > NZS-FDOH-1 || gidy > NYS-FDOH-1) return;
 #endif
 
-#endif
-#if PLANE
-    if (plane_active)
-#endif
     for (int c=0; c<NV; c++){
         int gidz = zt + c;
         if (!INTERIOR_Z(gidz)) continue;              // halo cell of an aligned pair
@@ -566,7 +435,4 @@ FUNDEF void update_s(int offcomm,  int nt,
 #endif
 
     }
-#if PIPE || PLANE
-    }
-#endif
 }
