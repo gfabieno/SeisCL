@@ -14,14 +14,14 @@ import sys
 
 from common import HERE
 
-REFUSALS = ("not implemented", "not supported", "refused", "only", "Error: FP16")   # engine says "no", not "broke"
+REFUSALS = ("not implemented", "not supported", "refused", "only")   # engine says "no", not "broke" (any case)
 
 
 def cell(r):
     st, err = r["status"], (r.get("error") or "")
     if st == "ok":
         return "ok"
-    if st == "not supported" or (st == "error" and any(w in err for w in REFUSALS)):
+    if st == "not supported" or (st == "error" and any(w in err.lower() for w in REFUSALS)):
         return "no: " + err.split(" [")[0].replace("Error: ", "")[:90]
     return f"FAIL ({st}): {err[:90]}"
 
@@ -34,7 +34,8 @@ for m in machines:
     rows = [json.loads(ln) for ln in open(files[-1])]
     cols = []
     for r in rows:
-        name = r.get("entry", r["software"]).rsplit("-", 1)[0] if "entry" in r else r["software"]
+        # one column per software and precision; the gradient method (-bpt2) is a note, not a column
+        name = r["entry"].rsplit("-", 1)[0].replace("-bpt2", "") if "entry" in r else r["software"]
         r["col"] = name
         if name not in cols:
             cols.append(name)
@@ -52,7 +53,8 @@ for m in machines:
     lines = [f"# Capability matrix, {m} ({gpu})", "",
              f"From `{os.path.relpath(files[-1], HERE)}` (`capability_matrix.py`). Small cases "
              f"(2-D 128² × 400 steps, 3-D 64³ × 300 steps); \"ok\" means it ran and the output is finite, "
-             f"not that it is right (verification: step 2).", "",
+             f"not that it is right (verification: step 2). SeisCL viscoelastic gradients use back_prop_type 2 "
+             f"(type 1 is refused with L > 0); the others type 1.", "",
              "| physics | dim | task | option | " + " | ".join(cols) + " |",
              "|---|---|---|---|" + "---|" * len(cols)]
     for f in feats:

@@ -37,7 +37,8 @@ def boards():
     for board, (phys, nd, n, nt) in P.BOARDS.items():
         for task in P.TASKS:
             for sw in SOFTWARE:
-                for v in variants(sw):
+                extra = [dict(fp16=0, dw_ckpt=P.DEEPWAVE_CKPT)] if sw == "deepwave" and task == "gradient" else []
+                for v in variants(sw) + extra:
                     out.append(dict(software=sw, physics=phys, nd=nd, n=n, nt=nt, task=task, board=board, **v))
     return out
 
@@ -47,7 +48,8 @@ def pilot():
     pick = [("elastic-2d", "gradient", "seiscl", 0), ("elastic-2d", "gradient", "deepwave", 0),
             ("elastic-3d", "gradient", "seiscl", 0), ("viscoelastic-2d", "gradient", "seiscl", 0),
             ("acoustic-2d", "forward", "deepwave", 0)]
-    return [c for c in boards() if (c["board"], c["task"], c["software"], c["fp16"]) in pick]
+    return [c for c in boards() if (c["board"], c["task"], c["software"], c["fp16"]) in pick
+            and not c.get("dw_ckpt")]
 
 
 PARTS = {"capabilities": capabilities, "pilot": pilot, "boards": boards}

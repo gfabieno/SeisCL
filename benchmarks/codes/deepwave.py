@@ -1,5 +1,6 @@
 """deepwave (PyTorch propagators, CUDA). Not part of SeisCL: imported from the install given by the machine file.
-Entry name: deepwave-<version>.
+Entry names: deepwave-<version> (wavefield stored on the device), deepwave-ckpt<k>-<version>
+(checkpoint_segments = k, bounded memory, gradients only).
 
 deepwave adds its PML outside the model, so the model here is the interior (n - 2 NAB cells per axis) and the
 total grid equals SeisCL's. Axes are (vertical, [y,] x), vertical first."""
@@ -19,7 +20,8 @@ def version():
 
 
 def entry(case, ver):
-    return f"deepwave-{ver}"
+    ck = case.get("dw_ckpt", 0)
+    return f"deepwave-ckpt{ck}-{ver}" if ck else f"deepwave-{ver}"
 
 
 def build(case, dev):
@@ -65,12 +67,14 @@ def build(case, dev):
     amp = torch.from_numpy(ricker(nt)).to(dev).reshape(1, 1, nt)
     pml = ([0, nab] + [nab, nab] * (nd - 1)) if fs != "none" else nab
     vert = "z" if nd == 3 else "y"           # deepwave's name of the vertical axis
+    ckpt = {"checkpoint_segments": case["dw_ckpt"]} if case.get("dw_ckpt") else {}
 
     def call():
         if phys == "acoustic":
             out = deepwave.acoustic(med["vp"], med["rho"], P.DH, P.DT,
                                     source_amplitudes_p=amp, source_locations_p=sloc, receiver_locations_p=rloc,
-                                    accuracy=order, pml_width=pml, pml_freq=P.F0, location_interpolation="none")
+                                    accuracy=order, pml_width=pml, pml_freq=P.F0, location_interpolation="none",
+                                    **ckpt)
             d = out.receiver_amplitudes_p
         else:
             vp, vs, rho = med["vp"], med["vs"], med["rho"]
@@ -81,7 +85,7 @@ def build(case, dev):
                                    **{f"source_amplitudes_{vert}": amp, f"source_locations_{vert}": sloc,
                                       f"receiver_locations_{vert}": rloc},
                                    accuracy=order, pml_width=pml, pml_freq=P.F0, location_interpolation="none",
-                                   **({"surface_method": SURFACE[fs]} if fs != "none" else {}))
+                                   **({"surface_method": SURFACE[fs]} if fs != "none" else {}), **ckpt)
             d = getattr(out, f"receiver_amplitudes_{vert}")
         if grad:
             (0.5 * (d.double() ** 2).sum()).backward()

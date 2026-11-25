@@ -36,6 +36,11 @@ RECEIVER = {"acoustic": "p", "elastic": "vz", "viscoelastic": "vz"}
 # up to GRADFREQ_MAX_F0 * F0, a usual FWI band. Every bin to Nyquist would store 1001 frequencies (40 GB at 1000^2).
 GRADFREQ_MAX_F0 = 3.0
 
+# ---------------------------------------------------------------- deepwave gradient modes
+# deepwave stores the forward wavefield on the device by default and runs out of 48 GB at 2-D 1000^2 x 2000 steps
+# (elastic gradient, 2026-11-25). Its bounded-memory mode (checkpointing) is a second entry, deepwave-ckpt<k>-<version>.
+DEEPWAVE_CKPT = 16       # checkpoint_segments of that entry (the earlier benchmark's choice, note section 8.4)
+
 # ---------------------------------------------------------------- leaderboard: the standard problems
 # (physics, nd, n total cells per axis, nt steps); user decision 2026-11-25 on the sizes
 BOARDS = {
