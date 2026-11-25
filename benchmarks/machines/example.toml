@@ -1,0 +1,22 @@
+# Copy to machines/<short host name>.toml and fill in. Local file: machines/*.toml is not committed.
+# Each [software.<name>] says how to run that software here; the software itself is never part of SeisCL.
+#   python      interpreter that has the software and torch (CUDA)
+#   setup       shell lines run before python (modules, environment scripts, LD_LIBRARY_PATH, TMPDIR, ...)
+#   pythonpath  put first on PYTHONPATH (e.g. the SeisCL source tree of the build under test)
+#   version     version string of the entry name (e.g. the git hash of a SeisCL build); empty: asked to the software
+
+name = "my-machine"
+
+[software.seiscl]
+python = "/path/to/venv/bin/python"
+setup = """
+source /path/to/seiscl/build/env.sh
+export TMPDIR=/path/with/space
+"""
+pythonpath = "/path/to/seiscl/src"
+version = ""
+
+[software.deepwave]
+python = "/path/to/venv/bin/python"
+setup = ""
+version = ""
