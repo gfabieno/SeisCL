@@ -32,9 +32,10 @@ RECEIVER = {"acoustic": "p", "elastic": "vz", "viscoelastic": "vz"}
 
 # ---------------------------------------------------------------- SeisCL gradient settings
 # Viscoelastic gradients need back_prop_type 2 (DFT; type 1 is refused with L > 0). The DFT gradient is the
-# gradient of the misfit restricted to its frequency bins (skill pitfall A13); for a timing case we use the bins
-# up to GRADFREQ_MAX_F0 * F0, a usual FWI band. Every bin to Nyquist would store 1001 frequencies (40 GB at 1000^2).
-GRADFREQ_MAX_F0 = 3.0
+# gradient of the misfit restricted to these frequencies (skill pitfall A13), and its cost grows with their number:
+# every bin up to 3 F0 (60 bins in 2-D) took 83 s per 2-D call and would need ~46 GB in 3-D. User decision
+# 2026-11-25: 10 frequencies every 2 Hz from F0/2, a usual FWI band; DFT bins of both standard records (df 0.5, 1 Hz).
+GRADFREQS = [5.0 + 2.0 * k for k in range(10)]      # 5, 7, ..., 23 Hz
 
 # ---------------------------------------------------------------- deepwave gradient modes
 # deepwave stores the forward wavefield on the device by default and runs out of 48 GB at 2-D 1000^2 x 2000 steps

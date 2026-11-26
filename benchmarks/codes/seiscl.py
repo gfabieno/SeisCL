@@ -61,8 +61,7 @@ def build(case, dev):
         cfg.L = len(P.FL)
         cfg.FL = [float(f) for f in P.FL]
     if grad and cfg.BACK_PROP_TYPE == 2:
-        df = 1.0 / (nt * P.DT)            # DFT bins of the record, 1 .. GRADFREQ_MAX_F0 * F0
-        cfg.gradfreqs = [k * df for k in range(1, int(P.GRADFREQ_MAX_F0 * P.F0 / df) + 1)]
+        cfg.gradfreqs = [float(f) for f in P.GRADFREQS]
 
     # medium: SeisCL arrays are x slowest, z fastest (shape (nx, [ny,] nz), flattened)
     names = {"vp": "M", "vs": "mu", "rho": "rho", "taup": "taup", "taus": "taus"}
