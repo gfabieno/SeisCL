@@ -340,7 +340,7 @@ FUNDEF void update_adjs(int offcomm,
     fjpkp=p_mujpkp[c];
     fipkp=p_muipkp[c];
     g=lM;
-    f=2.0*lmu;
+    f=2.0f*lmu;
 
 
 #else
@@ -360,15 +360,15 @@ FUNDEF void update_adjs(int offcomm,
         leta[l]=eta[l];
     }
 
-    fipjp=lmuipjp*(1.0+ (float)LVE*ltausipjp);
-    fjpkp=lmujpkp*(1.0+ (float)LVE*ltausjpkp);
-    fipkp=lmuipkp*(1.0+ (float)LVE*ltausipkp);
-    g=lM*(1.0+(float)LVE*ltaup);
-    f=2.0*lmu*(1.0+(float)LVE*ltaus);
+    fipjp=lmuipjp*(1.0f+ (float)LVE*ltausipjp);
+    fjpkp=lmujpkp*(1.0f+ (float)LVE*ltausjpkp);
+    fipkp=lmuipkp*(1.0f+ (float)LVE*ltausipkp);
+    g=lM*(1.0f+(float)LVE*ltaup);
+    f=2.0f*lmu*(1.0f+(float)LVE*ltaus);
     dipjp=lmuipjp*ltausipjp/DT;
     djpkp=lmujpkp*ltausjpkp/DT;
     dipkp=lmuipkp*ltausipkp/DT;
-    d=2.0*lmu*ltaus/DT;
+    d=2.0f*lmu*ltaus/DT;
     e=lM*ltaup/DT;
 
 
@@ -451,8 +451,8 @@ FUNDEF void update_adjs(int offcomm,
         sumrxy=sumryz=sumrxz=sumrxx=sumryy=sumrzz=0;
         for (l=0;l<LVE;l++){
             //Those variables change sign for reverse time
-            b=1.0/(1.0+(leta[l]*0.5));
-            cv=1.0-(leta[l]*0.5);
+            b=1.0f/(1.0f+(leta[l]*0.5f));
+            cv=1.0f-(leta[l]*0.5f);
             indr = l*NX*NYS*NZS + gidx*NYS*NZS + gidy*NZS +gidz;
 
             l_rxy[l][c] = rnd(b*(l_rxy[l][c]*cv-leta[l]*(dipjp*vxyyx)));
@@ -686,8 +686,8 @@ FUNDEF void update_adjs(int offcomm,
 
     sumrxy=sumryz=sumrxz=sumrxx=sumryy=sumrzz=0;
     for (l=0;l<LVE;l++){
-        b=1.0/(1.0+(leta[l]*0.5));
-        cv=1.0-(leta[l]*0.5);
+        b=1.0f/(1.0f+(leta[l]*0.5f));
+        cv=1.0f-(leta[l]*0.5f);
         indr = l*NX*NYS*NZS + gidx*NYS*NZS + gidy*NZS +gidz;
 
         /* Under back_prop_type 2, rxy and rxyr are the SAME buffer (clprogram.c binds
@@ -786,7 +786,7 @@ FUNDEF void update_adjs(int offcomm,
 //Shear wave modulus and P-wave modulus gradient calculation on the fly
 #if BACK_PROP_TYPE==1
     #if RESTYPE==0
-    float c1=1.0/(3.0*lM-4.0*lmu)/(3.0*lM-4.0*lmu);
+    float c1=1.0f/(3.0f*lM-4.0f*lmu)/(3.0f*lM-4.0f*lmu);
     // Each shear term is evaluated at its own staggered mu position
     // (fipkp/fipjp/fjpkp), not the cell-centred lmu the diagonal (c5) term
     // uses -- matching grad_dft2D.cl's Gmu/Gmuipkp split, generalized to
@@ -819,7 +819,7 @@ FUNDEF void update_adjs(int offcomm,
     float c3xz = (gfipkp>0.0f) ? 1.0f/gfipkp/gfipkp : 0.0f;
     float c3xy = (gfipjp>0.0f) ? 1.0f/gfipjp/gfipjp : 0.0f;
     float c3yz = (gfjpkp>0.0f) ? 1.0f/gfjpkp/gfjpkp : 0.0f;
-    float c5=1.0/6.0/lmu/lmu;
+    float c5=1.0f/6.0f/lmu/lmu;
 
     /* Receiver cells: the residual term of the gradient is added by
        rec_grad.cl (see there). */
@@ -835,9 +835,9 @@ FUNDEF void update_adjs(int offcomm,
     gradmuipkp[indp] += GSCALE(-c3xz*(l_sxz[c]*lsxz));
     gradmuipjp[indp] += GSCALE(-c3xy*(l_sxy[c]*lsxy));
     gradmujpkp[indp] += GSCALE(-c3yz*(l_syz[c]*lsyz));
-    gradmu[indp] += GSCALE(4.0/3*dM-c5*(lsxx*(2.0*l_sxx[c]- l_syy[c]-l_szz[c] )
-                      +lsyy*(2.0*l_syy[c]- l_sxx[c]-l_szz[c] )
-                      +lszz*(2.0*l_szz[c]- l_sxx[c]-l_syy[c] )));
+    gradmu[indp] += GSCALE(4.0f/3.0f*dM-c5*(lsxx*(2.0f*l_sxx[c]- l_syy[c]-l_szz[c] )
+                      +lsyy*(2.0f*l_syy[c]- l_sxx[c]-l_szz[c] )
+                      +lszz*(2.0f*l_szz[c]- l_sxx[c]-l_syy[c] )));
     }
 
     /* Source term of the misfit gradient -- GJI 2017 eq. (26a), thesis
@@ -860,14 +860,19 @@ FUNDEF void update_adjs(int offcomm,
     if (nsrc>0 && sumform){
         for (int srci=0; srci<nsrc; srci++){
             if ((int)src_pos[4+5*srci]==100){
+                /* prefilter: x/DH within 1 of this column's global cell is needed for si==gidx below;
+                   x*(1/DH) is within a few ulp of x/DH, so a margin of 2 cells never skips a match */
+                if (fabs(src_pos[0+5*srci]*(1.0f/DH) - (float)(gidx-FDOH+OFFSET)) > 2.0f) continue;
                 int si=(int)(src_pos[0+5*srci]/DH)+FDOH-OFFSET;   /* local x (domain decomposition) */
+                if (si != gidx) continue;              /* other column: skip the other divisions */
                 int sj=(int)(src_pos[1+5*srci]/DH)+FDOH;
+                if (sj != gidy) continue;
                 int sk=(int)(src_pos[2+5*srci]/DH)+FDOH;
                 if (si==gidx && sj==gidy && sk==gidz){
                     float samp = pow2s(DT*src[srci*NT+nt], src_scale);
                     float Csrc = c1*( l_sxxr[c]+l_syyr[c]+l_szzr[c] )*samp;
                     gradM[indp] += GSCALE(Csrc);
-                    gradmu[indp] += GSCALE(-4.0/3*Csrc);
+                    gradmu[indp] += GSCALE(-4.0f/3.0f*Csrc);
                 }
             }
         }
@@ -877,10 +882,10 @@ FUNDEF void update_adjs(int offcomm,
     float dMH=c1*(l_sxx[c]+l_syy[c]+l_szz[c])*(l_sxx[c]+l_syy[c]+l_szz[c]);
     HM[indp] += GSCALE(dMH);
     Hmu[indp] += GSCALE(c3xz*l_sxz[c]*l_sxz[c]+c3xy*l_sxy[c]*l_sxy[c]+c3yz*l_syz[c]*l_syz[c]
-                    - 4.0/3*dM
-                    +c5*( (2.0*l_sxx[c]- l_syy[c]-l_szz[c])*(2.0*l_sxx[c]- l_syy[c]-l_szz[c]))
-                         +(2.0*l_syy[c]- l_sxx[c]-l_szz[c])*(2.0*l_syy[c]- l_sxx[c]-l_szz[c])
-                         +(2.0*l_szz[c]- l_sxx[c]-l_syy[c])*(2.0*l_szz[c]- l_sxx[c]-l_syy[c])));
+                    - 4.0f/3.0f*dM
+                    +c5*( (2.0f*l_sxx[c]- l_syy[c]-l_szz[c])*(2.0f*l_sxx[c]- l_syy[c]-l_szz[c]))
+                         +(2.0f*l_syy[c]- l_sxx[c]-l_szz[c])*(2.0f*l_syy[c]- l_sxx[c]-l_szz[c])
+                         +(2.0f*l_szz[c]- l_sxx[c]-l_syy[c])*(2.0f*l_szz[c]- l_sxx[c]-l_syy[c])));
     #endif
     #endif
 

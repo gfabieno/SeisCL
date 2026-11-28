@@ -295,7 +295,7 @@ FUNDEF void update_s(int offcomm,  int nt,
         fjpkp=p_mujpkp[c];
         fipkp=p_muipkp[c];
         g=p_M[c];
-        f=2.0*p_mu[c];
+        f=2.0f*p_mu[c];
         
 #else
         
@@ -314,15 +314,15 @@ FUNDEF void update_s(int offcomm,  int nt,
             leta[l]=eta[l];
         }
         
-        fipjp=lmuipjp*(1.0+ (float)LVE*ltausipjp);
-        fjpkp=lmujpkp*(1.0+ (float)LVE*ltausjpkp);
-        fipkp=lmuipkp*(1.0+ (float)LVE*ltausipkp);
-        g=lM*(1.0+(float)LVE*ltaup);
-        f=2.0*lmu*(1.0+(float)LVE*ltaus);
+        fipjp=lmuipjp*(1.0f+ (float)LVE*ltausipjp);
+        fjpkp=lmujpkp*(1.0f+ (float)LVE*ltausjpkp);
+        fipkp=lmuipkp*(1.0f+ (float)LVE*ltausipkp);
+        g=lM*(1.0f+(float)LVE*ltaup);
+        f=2.0f*lmu*(1.0f+(float)LVE*ltaus);
         dipjp=lmuipjp*ltausipjp/DT;
         djpkp=lmujpkp*ltausjpkp/DT;
         dipkp=lmuipkp*ltausipkp/DT;
-        d=2.0*lmu*ltaus/DT;
+        d=2.0f*lmu*ltaus/DT;
         e=lM*ltaup/DT;
         
         
@@ -382,8 +382,8 @@ FUNDEF void update_s(int offcomm,  int nt,
         
         sumrxy=sumryz=sumrxz=sumrxx=sumryy=sumrzz=0;
         for (l=0;l<LVE;l++){
-            b=1.0/(1.0+(leta[l]*0.5));
-            cv=1.0-(leta[l]*0.5);
+            b=1.0f/(1.0f+(leta[l]*0.5f));
+            cv=1.0f-(leta[l]*0.5f);
             indr = l*NX*NYS*NZS + gidx*NYS*NZS + gidy*NZS +gidz;
             l_rxy[l][c] = rnd(b*(l_rxy[l][c]*cv-leta[l]*(dipjp*vxyyx)));
             l_ryz[l][c] = rnd(b*(l_ryz[l][c]*cv-leta[l]*(djpkp*vyzzy)));
