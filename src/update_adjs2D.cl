@@ -332,7 +332,11 @@ FUNDEF void update_adjs(int offcomm,
             if (nsrc>0 && sumform){
                 for (int srci=0; srci<nsrc; srci++){
                     if ((int)src_pos[4+5*srci]==100){
+                        /* prefilter: x/DH within 1 of this column's global cell is needed for si==gidx below;
+                           x*(1/DH) is within a few ulp of x/DH, so a margin of 2 cells never skips a match */
+                        if (fabs(src_pos[0+5*srci]*(1.0f/DH) - (float)(gidx-FDOH+OFFSET)) > 2.0f) continue;
                         int si = (int)(src_pos[0+5*srci]/DH)+FDOH-OFFSET;   /* local x (domain decomposition) */
+                        if (si != gidx) continue;              /* other column: skip the other divisions */
                         int sk = (int)(src_pos[2+5*srci]/DH)+FDOH;
                         if (si==gidx && sk==gidz){
                             float samp = pow2s(DT*src[srci*NT+nt], src_scale);

@@ -74,6 +74,9 @@
         int A0 = W0*NYo*NZo, A1 = W1*NYo*NZo, B = NXm*W*NZo, C = NXm*NYm*Wt;
         int m=-1;
         i-=FDOH+FR_OX0; j-=FDOH+FR_OL; k-=FDOH+FR_OT;
+        /* most cells: inside the inner box, not stored (same answer as the tests below) */
+        if (i>=W0 && i<=NXo-1-W1 && j>=W && j<=NYo-1-W && k>=Wt && k<=NZo-1-W)
+            return -1;
         if (k<0 || k>NZo-1 || j<0 || j>NYo-1 || i<0 || i>NXo-1)
             m=-1;
         else if (i<W0)
@@ -99,6 +102,9 @@
         int A0 = W0*NZo, A1 = W1*NZo, NXm = NXo-W0-W1;
         int m=-1;
         i-=FDOH+FR_OX0; k-=FDOH+FR_OT;
+        /* most cells: inside the inner box, not stored (same answer as the tests below) */
+        if (i>=W0 && i<=NXo-1-W1 && k>=Wt && k<=NZo-1-W)
+            return -1;
         if (k<0 || k>NZo-1 || i<0 || i>NXo-1)
             m=-1;
         else if (i<W0)
