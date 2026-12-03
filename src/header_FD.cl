@@ -35,6 +35,22 @@
         #define lidz gidz
         #define ind(z,y,x)   (x)*NY*(NZ)+(y)*(NZ)+(z)
     #endif
+    // A grid dimension that isn't a multiple of its tile size leaves trailing
+    // "padding" threads whose own gidz/gidy/gidx already falls outside this
+    // buffer's own allocated shape (NZ/NY/NX) -- not just outside the
+    // FD-valid interior, but literally past the array. Those threads always
+    // return, without using anything they load here, at the kernels' own
+    // post-load bounds check (e.g. update_v2D.cl's "if (gidz>(NZ-FDOH-1) ||
+    // ...) return;"), so it's always safe to skip a load for them. Gating on
+    // the raw buffer shape (rather than the tighter FD-valid range) needs no
+    // MPI-decomposition awareness (no offcomm/LCOMM term): NX/NY/NZ are this
+    // rank's own local buffer dimensions, so gidx<NX (etc.) is a precondition
+    // for any legitimate access into it, independent of how much of that
+    // buffer this rank's own valid range covers.
+    #define VALID_IN    (gidz<NZ && gidy<NY && gidx<NX)
+    #define VALID_HALOX (gidz<NZ && gidy<NY)
+    #define VALID_HALOY (gidz<NZ && gidx<NX)
+    #define VALID_HALOZ (gidy<NY && gidx<NX)
 #else
     #define lidy 0
     #define gidy 0
@@ -46,13 +62,21 @@
         #define lidz gidz
         #define ind(z,y,x)   (x)*(NZ)+(z)
     #endif
+    #define VALID_IN    (gidz<NZ && gidx<NX)
+    #define VALID_HALOX (gidz<NZ)
+    #define VALID_HALOZ (gidx<NX)
 #endif
 
 //Load in local memory with the halo for FD in different directions
-#define load_local_in(v) lvar[ind(lidz,lidy,lidx)]=v[indg(gidz,gidy,gidx)]
+#define load_local_in(v) \
+    do{\
+        if (VALID_IN)\
+            lvar[ind(lidz,lidy,lidx)]=v[indg(gidz,gidy,gidx)];\
+    } while(0)
 
 #define load_local_halox(v) \
     do{\
+        if (VALID_HALOX){\
         if (lidx<2*FDOH)\
             lvar[ind(lidz,lidy,lidx-FDOH)]=v[indg(gidz,gidy,gidx-FDOH)];\
         if (lidx+lsizex-3*FDOH<FDOH)\
@@ -61,10 +85,11 @@
             lvar[ind(lidz,lidy,lidx+FDOH)]=v[indg(gidz,gidy,gidx+FDOH)];\
         if (lidx-lsizex+3*FDOH>(lsizex-FDOH-1))\
             lvar[ind(lidz,lidy,lidx-lsizex+3*FDOH)]=v[indg(gidz,gidy,gidx-lsizex+3*FDOH)];\
-        } while(0)
+        }} while(0)
 
 #define load_local_haloy(v) \
     do{\
+        if (VALID_HALOY){\
         if (lidy<2*FDOH)\
             lvar[ind(lidz,lidy-FDOH,lidx)]=v[indg(gidz,gidy-FDOH,gidx)];\
         if (lidy+lsizey-3*FDOH<FDOH)\
@@ -73,15 +98,16 @@
             lvar[ind(lidz,lidy+FDOH,lidx)]=v[indg(gidz,gidy+FDOH,gidx)];\
         if (lidy-lsizey+3*FDOH>(lsizey-FDOH-1))\
             lvar[ind(lidz,lidy-lsizey+3*FDOH,lidx)]=v[indg(gidz,gidy-lsizey+3*FDOH,gidx)];\
-     } while(0)
+        }} while(0)
 
 #define load_local_haloz(v) \
     do{\
+        if (VALID_HALOZ){\
         if (lidz<2*FDOH)\
             lvar[ind(lidz-FDOH,lidy,lidx)]=v[indg(gidz-FDOH,gidy,gidx)];\
         if (lidz>(lsizez-2*FDOH-1))\
             lvar[ind(lidz+FDOH,lidy,lidx)]=v[indg(gidz+FDOH,gidy,gidx)];\
-    } while(0)
+        }} while(0)
 
 
 //Forward stencil in x
