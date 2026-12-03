@@ -16,6 +16,16 @@
 
 .. toctree::
    :maxdepth: 1
+   :caption: Theory:
+
+   notebooks/Theory/0_Overview
+   notebooks/Theory/1_WaveEquation
+   notebooks/Theory/2_NumericalScheme
+   notebooks/Theory/3_AdjointStateGradient
+   notebooks/Theory/4_Implementation
+
+.. toctree::
+   :maxdepth: 1
    :caption: Forward Modeling:
 
    notebooks/ForwardModeling/1_SourcesReceivers
