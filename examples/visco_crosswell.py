@@ -81,6 +81,31 @@ def background():
     return circular_inclusion(dtaup=0.0, dtaus=0.0)
 
 
+def two_circular_inclusions(nz=NZ, nx=NX, radius=12.0,
+                            zA=NZ * 0.3, xA=NX * 0.5,
+                            zB=NZ * 0.7, xB=NX * 0.5,
+                            dvp=300.0, dvs=200.0, drho=150.0,
+                            dtaup=0.05, dtaus=0.05):
+    """Two spatially separate anomalies, for a parameter-crosstalk check.
+
+    Inclusion A (centred at zA, xA) perturbs only vp/vs/rho; inclusion B
+    (centred at zB, xB, non-overlapping with A) perturbs only taup/taus.
+    A clean gradient should light up A for vp/vs/rho and B for taup/taus,
+    with no bleed-through in either direction. Returns (params, maskA, maskB).
+    """
+    zz, xx = np.meshgrid(np.arange(nz), np.arange(nx), indexing="ij")
+    inA = np.sqrt((zz - zA) ** 2 + (xx - xA) ** 2) <= radius
+    inB = np.sqrt((zz - zB) ** 2 + (xx - xB) ** 2) <= radius
+    params = {
+        "vp": np.full((nz, nx), VP0) + dvp * inA,
+        "vs": np.full((nz, nx), VS0) + dvs * inA,
+        "rho": np.full((nz, nx), RHO0) + drho * inA,
+        "taup": np.full((nz, nx), TAUP0) + dtaup * inB,
+        "taus": np.full((nz, nx), TAUS0) + dtaus * inB,
+    }
+    return params, inA, inB
+
+
 def make_seiscl(workdir, **overrides):
     cfg = dict(N=np.array([NZ, NX]), ND=2, dh=DH, dt=DT, NT=NT, FDORDER=8,
                freesurf=0, abs_type=2, nab=NAB, f0=F0, seisout=2,
