@@ -172,7 +172,8 @@ def compare_data(data_fd, analytic, offset, dt, testname, tol=6e-2, plots=1):
         plots (bool): If True, creates plots of the solutions and errors.
 
     Returns:
-        data (list): A list of simulated vx, vy, and vz particle velocities
+        err (float): The RMSE between data_fd and analytic (normalized by the
+            analytic solution's energy).
 
     """
     err = np.sqrt(np.sum( (data_fd - analytic)**2) / np.sum(analytic**2))
@@ -252,6 +253,8 @@ def compare_data(data_fd, analytic, offset, dt, testname, tol=6e-2, plots=1):
         plt.tight_layout(h_pad=1, w_pad=1, pad=3)
         plt.show()
 
+    return err
+
 def lamb3D_test(testtype = "inline", vp=3500, vs=2000, rho=2000, taup=0, taus=0,
                 N=300, plots=True):
     """
@@ -322,8 +325,8 @@ def lamb3D_test(testtype = "inline", vp=3500, vs=2000, rho=2000, taup=0, taus=0,
     
     datafd = datafd / np.max(datafd)
     analytic = analytic[::resamp,:] / np.max(analytic)
-    compare_data(datafd, analytic, gx-sx, seis.dt, "Lamb3D_"+testtype,
-                 plots=plots)
+    return compare_data(datafd, analytic, gx-sx, seis.dt, "Lamb3D_"+testtype,
+                        plots=plots)
 
 
 def garvin2D_test(vp=3500, vs=2000, rho=2000, taup=0, taus=0,N=300,
@@ -388,8 +391,8 @@ def garvin2D_test(vp=3500, vs=2000, rho=2000, taup=0, taus=0,N=300,
     analytic = analytic[::resamp, :]
     analytic = analytic / np.sqrt(np.sum(analytic** 2))
 
-    compare_data(datafd, analytic, gx - sx+ dh/2, seis.dt, "Garvin2D",
-                 plots=plots)
+    return compare_data(datafd, analytic, gx - sx+ dh/2, seis.dt, "Garvin2D",
+                        plots=plots)
 
 def homogeneous_test(testname, vp=3500, vs=2000, rho=2000, taup=0, taus=0, L=1,
                        N=300, ND=3, FDORDER=4, plots=True, testtype="inline"):
@@ -477,8 +480,8 @@ def homogeneous_test(testname, vp=3500, vs=2000, rho=2000, taup=0, taus=0, L=1,
     analytic = analytic / np.sqrt(np.sum(analytic ** 2))
 
 
-    compare_data(datafd, analytic, offsets, seis.dt, testname,
-                 plots=plots)
+    return compare_data(datafd, analytic, offsets, seis.dt, testname,
+                        plots=plots)
 
 
 # Zero-argument test_* functions, in the same style as test_dft_gradient.py /
@@ -508,6 +511,21 @@ def test_viscoelastic_3d_inline():
 def test_viscoelastic_3d_crossline():
     homogeneous_test(testname="viscoelastic_3D_crossline",
                      testtype="crossline", plots=False, taup=0.1, taus=0.1)
+
+
+def test_elastic_2d_psv():
+    """2D P-SV, infinite space (no free surface), vs. viscoelastic_2D
+    (Carcione 2014) -- the Accuracy/AnalyticalSolutions notebook's
+    "no free surface" case."""
+    return homogeneous_test(testname="elastic_2D_inline", ND=2,
+                            testtype="inline", plots=False)
+
+
+def test_garvin2d_psv():
+    """2D P-SV, half-space with a free surface (Garvin's problem), vs.
+    garvin2.compute_shot (Sanchez-Sesma et al. 2013 / Garvin 1956) -- the
+    Accuracy/AnalyticalSolutions notebook's "with free surface" case."""
+    return garvin2D_test(plots=False)
 
 
 if __name__ == "__main__":
@@ -555,14 +573,18 @@ if __name__ == "__main__":
         # makes "3D elastic/viscoelastic vs. the analytical solution" part of
         # the standard test suite rather than a script someone has to run and
         # eyeball: a real regression exits nonzero instead of printing
-        # "failed" and continuing. Only the four 3D homogeneous-space tests
-        # (elastic + viscoelastic, inline + crossline); Lamb3D/Garvin2D/2D
-        # remain reachable through --test <name> for manual/plotted runs.
+        # "failed" and continuing. The four 3D homogeneous-space tests
+        # (elastic + viscoelastic, inline + crossline), plus the 2D P-SV
+        # infinite-space and Garvin (free-surface) cases; Lamb3D and the
+        # viscoelastic/crossline 2D variants remain reachable through
+        # --test <name> for manual/plotted runs.
         sys.exit(run_tests([
             test_elastic_3d_inline,
             test_elastic_3d_crossline,
             test_viscoelastic_3d_inline,
             test_viscoelastic_3d_crossline,
+            test_elastic_2d_psv,
+            test_garvin2d_psv,
         ]))
 
     name = "Lamb3D_inline"
