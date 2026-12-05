@@ -2445,11 +2445,12 @@ def _two_sources_forward(ND=2, srctype=100.0, layout="cell", FP16=0, seisout=1,
     alone. Until fix/src-same-cell (2026-12-04) the generated `sources`
     kernel lost all but one source of a cell (plain += from one work-item per
     source): the data were those of ONE source (error 0.5).
-    Threshold: max |d - d_ref| / max |d_ref| < 1e-6 (FP32), 1e-2 (FP16 2:
-    adding two half-precision increments is not adding their sum).
+    Threshold: max |d - d_ref| / max |d_ref| < 1e-5 (FP32 and FP16 1: v + a + a
+    is not v + 2a to rounding; measured 6e-7 - 5e-6). FP16 2 stores the
+    fields in half precision: measured 0.9-3 %, so the threshold is twice the
+    half-precision error of the reference itself (d_ref at FP16 2 against
+    d_ref at FP16 0, computed here), at least 1e-2. A lost source gives 0.5.
     """
-    if tol is None:
-        tol = 1e-2 if FP16 == 2 else 1e-6
     cross = _crosswell_2d if ND == 2 else _crosswell_3d
     st = "-".join("%g" % t for t in srctype) if isinstance(srctype, tuple) \
         else "%g" % srctype
@@ -2470,9 +2471,26 @@ def _two_sources_forward(ND=2, srctype=100.0, layout="cell", FP16=0, seisout=1,
                                      run("b", lambda s: _one_source(s, srctype[1])))]
     else:
         ref = run("one2x", lambda s: _one_source(s, srctype, 2.0))
-    err = max(np.abs(a - b).max() / np.abs(b).max() for a, b in zip(two, ref))
+    # normalised by the largest reference amplitude of all components: one
+    # component can be ~0 by symmetry (vy of an explosive source in 3-D)
+    err = max(np.abs(a - b).max() for a, b in zip(two, ref)) \
+        / max(np.abs(b).max() for b in ref)
+    if tol is None:
+        tol = 1e-5
+        if FP16 == 2:
+            over["FP16"] = 0
+            if isinstance(srctype, tuple):
+                ref32 = [a + b for a, b in zip(
+                    run("a32", lambda s: _one_source(s, srctype[0])),
+                    run("b32", lambda s: _one_source(s, srctype[1])))]
+            else:
+                ref32 = run("one2x32", lambda s: _one_source(s, srctype, 2.0))
+            floor = max(np.abs(a - b).max() for a, b in zip(ref, ref32)) \
+                / max(np.abs(b).max() for b in ref32)
+            tol = max(1e-2, 2.0 * floor)
+            print("  FP16 2: the reference itself is %.2e from FP16 0" % floor)
     print("  two sources in one cell, %s: max|d - d_ref| / max|d_ref| = %.2e "
-          "(tol %.0e)" % (tag, err, tol))
+          "(tol %.1e)" % (tag, err, tol))
     if not err < tol:
         raise AssertionError("%s: two sources in one cell do not add: %.3e"
                              % (tag, err))
