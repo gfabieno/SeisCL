@@ -574,6 +574,51 @@ def sh_test(testname, vs=2000, rho=2000, taus=0, L=1, N=300, FDORDER=4,
     compare_data(datafd, analytic, gx - sx, seis.dt, testname, plots=plots)
 
 
+def acoustic_test(testname, vp=3500, rho=2000, taup=0, L=1, N=300, FDORDER=4,
+                  abs_type=2, plots=True):
+    """
+    2D acoustic (ND = 22): the pressure of a pressure source (source type 3)
+    in a homogeneous (visco)acoustic space, against viscoelastic_2D_SH.
+
+    The acoustic system p_t = M div(v) + s, rho v_t = grad(p) gives
+    p_tt = (M/rho) lap(p) + s_t; SH gives vy_tt = (mu/rho) lap(vy) + f_t/rho.
+    So p is the SH solution with vs = vp, rho = 1 and f = s; with attenuation,
+    taus = taup (the same generalized standard linear solid). Amplitudes are
+    normalized, as in the other homogeneous tests.
+    """
+    seis = define_SeisCL(FDORDER=FDORDER, ND=2, N=N)
+    seis.ND = 22
+    seis.N = np.array([N, N])
+    seis.abs_type = abs_type
+    seis.seisout = 2                     # p
+    nbuf = seis.FDORDER * 2
+    nab = seis.nab
+    dh = seis.dh
+    NT = seis.NT
+    if taup != 0:
+        seis.L = L
+        seis.FL = np.array([seis.f0 / (l + 1) for l in range(L)])
+    sx = (nab + nbuf) * dh
+    sz = N // 2 * dh
+    offmin = 5 * dh
+    offmax = (N - nab - nbuf) * dh - sx
+    gx = np.arange(sx + offmin, sx + offmax, dh)
+    gz = gx * 0 + sz
+    seis.src_pos_all = np.stack([[sx], [0], [sz], [0], [3]], axis=0)    # p source
+    seis.rec_pos = np.stack([gx, gx * 0, gz, gx * 0, np.arange(0, len(gx)),
+                             gx * 0, gx * 0, gx * 0], axis=0)
+    seis.rec_pos_all = seis.rec_pos
+    datafd = fd_solution(seis, vp=vp, vs=0, rho=rho, taup=taup, taus=0,
+                         fileout=testname + ".mat")[-1]
+    src = ricker_wavelet(seis.f0, 2 * NT, seis.dt)
+    rec_pos = [[gx[ii] - sx, 0, gz[ii] - sz] for ii in range(len(gx))]
+    analytic = viscoelastic_2D_SH(vp, 1.0, taup, seis.f0, seis.FL, seis.dt,
+                                  rec_pos, src)[:NT, :]
+    datafd = datafd / np.sqrt(np.sum(datafd ** 2))
+    analytic = analytic / np.sqrt(np.sum(analytic ** 2))
+    compare_data(datafd, analytic, gx - sx, seis.dt, testname, plots=plots)
+
+
 # Zero-argument test_* functions, in the same style as test_dft_gradient.py /
 # gradient_common.run_tests(): a real assert (raised inside compare_data),
 # no plots, no display required. This is what makes these part of the
@@ -593,6 +638,18 @@ def test_viscoelastic_2d_sh():
 
 def test_elastic_2d_sh_freesurface():
     sh_test(testname="elastic_2D_SH_freesurface", freesurf=1, plots=False)
+
+
+def test_acoustic_2d():
+    acoustic_test(testname="acoustic_2D", plots=False)
+
+
+def test_acoustic_2d_cpml():
+    acoustic_test(testname="acoustic_2D_cpml", abs_type=1, plots=False)
+
+
+def test_viscoacoustic_2d():
+    acoustic_test(testname="viscoacoustic_2D", taup=0.1, plots=False)
 
 
 def test_elastic_3d_inline():
@@ -668,6 +725,14 @@ if __name__ == "__main__":
             test_elastic_3d_crossline,
             test_viscoelastic_3d_inline,
             test_viscoelastic_3d_crossline,
+        ]))
+
+    if args.test == "acoustic":
+        # 2D acoustic and viscoacoustic (ND = 22), PASS/FAIL table
+        sys.exit(run_tests([
+            test_acoustic_2d,
+            test_acoustic_2d_cpml,
+            test_viscoacoustic_2d,
         ]))
 
     name = "Lamb3D_inline"

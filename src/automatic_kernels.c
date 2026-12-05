@@ -432,7 +432,16 @@ int kernel_sources(model * m,
         }
         // backward compatibility
         if (ind==100){
-            tosources2[0]=1;
+            if (dev->ntvars>0){
+                tosources2[0]=1;
+            }
+            else if (!state){
+                /* ND=22 has no transformed variables: p is a wavefield */
+                state=1;
+                fprintf(stderr,"Error: source type 100 needs a transformed "
+                               "pressure (P-SV, 3-D); for ND=22 (acoustic) "
+                               "use source type 3 (p)\n");
+            }
         }
 
     }
@@ -448,7 +457,7 @@ int kernel_sources(model * m,
         }
     }
     
-    if (ntypes==0){
+    if (ntypes==0 && !state){
         state=1;
         fprintf(stderr,"Error: No sources for variable list found\n");
     }
