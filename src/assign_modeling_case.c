@@ -1140,6 +1140,13 @@ int assign_modeling_case(model * m){
         fprintf(stderr,"Error: freesurf=1 is not implemented for ND=22 "
                        "(acoustic): no acoustic free-surface kernel.\n");
     }
+    /* The vacuum formulation (FREESURF=2) compiles for ND=22 but has never
+       been checked against an acoustic half-space solution (decision S2). */
+    if (m->ND==22 && m->FREESURF==2){
+        state=1;
+        fprintf(stderr,"Error: freesurf=2 is not validated for ND=22 "
+                       "(acoustic): use freesurf=0.\n");
+    }
     if (m->GRADOUT==1 && m->ND==22){
         state=1;
         fprintf(stderr,"Error: gradient computation is not implemented for "
