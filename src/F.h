@@ -344,6 +344,12 @@ typedef struct sources_records{
        residual injection (kernel_residuals) on every device, halo included */
     clbuf cl_recmod;
     float * recmod;
+    /* Receivers sharing a cell: 2 ints per receiver of the shot, written once
+       per shot by kernel reccells: [2g] = 1 if g is the first receiver of its
+       cell, [2g+1] = the next receiver of the same cell, -1 after the last.
+       Read by the residual injection and rec_grad.cl (no search per step). */
+    clbuf cl_reccell;
+    clprogram reccells;
     
     clprogram sources;
     clprogram varsout;
@@ -864,6 +870,7 @@ int kernel_varinit(device * dev,
                    clprogram * prog,
                    int BACK_PROP_TYPE);
 
+int kernel_reccells(device * dev, clprogram * prog);
 int kernel_residuals(device * dev,
                      clprogram * prog,
                      int BACK_PROP_TYPE,

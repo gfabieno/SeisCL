@@ -668,6 +668,48 @@ int kernel_sources(model * m,
     
 }
 
+/* The receivers of each cell, once per shot (F.h, cl_reccell): for receiver
+   g, reccell[2g] = 1 if no receiver of lower index is in its cell, and
+   reccell[2g+1] = the next receiver of higher index in its cell, or -1. The
+   cell is computed as in the residual injection and rec_grad.cl,
+   (int)(pos/DH); in 2-D, y is not a cell index. O(nrec) per work-item, once
+   per shot: the residual injection and rec_grad.cl then follow the table
+   instead of searching at every time step. */
+int kernel_reccells(device * dev, clprogram * prog){
+    int state=0;
+    char temp[MAX_KERN_STR]={0};
+    strcat(temp, FUNDEF"void reccells(int nrec, "GLOBARG"float * rec_pos, "
+                 GLOBARG"int * reccell){\n\n");
+    #ifdef __SEISCL__
+    strcat(temp,"    int g0 = get_global_id(0);\n");
+    #else
+    strcat(temp,"    int g0 = blockIdx.x*blockDim.x + threadIdx.x;\n");
+    #endif
+    strcat(temp, "    if (g0 > nrec-1) return;\n"
+                 "    int i=(int)(rec_pos[0+8*g0]/DH);\n"
+                 "    int j=(int)(rec_pos[1+8*g0]/DH);\n"
+                 "    int k=(int)(rec_pos[2+8*g0]/DH);\n");
+    if (dev->NDIM==3){
+        strcat(temp, "#define SAMECELL(g) ((int)(rec_pos[0+8*(g)]/DH)==i && "
+                     "(int)(rec_pos[1+8*(g)]/DH)==j && (int)(rec_pos[2+8*(g)]/DH)==k)\n");
+    }
+    else {
+        strcat(temp, "    (void)j;\n"
+                     "#define SAMECELL(g) ((int)(rec_pos[0+8*(g)]/DH)==i && "
+                     "(int)(rec_pos[2+8*(g)]/DH)==k)\n");
+    }
+    strcat(temp, "    int first=1, next=-1;\n"
+                 "    for (int h=0; h<g0; h++){ if (SAMECELL(h)){ first=0; break; } }\n"
+                 "    for (int h=g0+1; h<nrec; h++){ if (SAMECELL(h)){ next=h; break; } }\n"
+                 "    reccell[2*g0]=first;\n"
+                 "    reccell[2*g0+1]=next;\n"
+                 "#undef SAMECELL\n"
+                 "}");
+    __GUARD prog_source(prog, "reccells", temp, 0, NULL);
+    prog->wdim=1;
+    return state;
+}
+
 /* One statement of kernel_residuals: name[pos] += expr, for the storage of
    FP16 (half: through float on CUDA) */
 static void res_add(char * temp, device * dev, const char * name, const char * pos,
@@ -713,7 +755,7 @@ int kernel_residuals(device * dev,
    
     
     strcat(temp, FUNDEF"void residuals(int nt, int nrec,"
-                 GLOBARG"float * rec_pos, int res_scale, ");
+                 GLOBARG"float * rec_pos, "GLOBARG"int * reccell, int res_scale, ");
     for (i=0;i<dev->nvars;i++){
         if (vars[i].to_output){
             if (dev->FP16<=1){
@@ -828,20 +870,28 @@ int kernel_residuals(device * dev,
     chop_tail(temp, 2);
     strcat(temp, "){\n\n");
     
+    /* Receivers that share a cell (exact duplicates, or positions less than
+       DH apart: a receiver is injected at its cell) must add their sources.
+       A plain += from one work-item per receiver races: additions are lost
+       (adjoint / FD 0.50 with two receivers per cell, notes dup-receivers.md).
+       As rec_grad.cl: only the first receiver of a cell works; it injects, in
+       index order, the residuals of every receiver of its cell, following the
+       table reccell written once per shot by kernel_reccells. No atomics
+       (OpenCL 1.2, half storage), and the order of the sum is deterministic. */
     #ifdef __SEISCL__
-    strcat(temp,"    int gid = get_global_id(0);\n");
+    strcat(temp,"    int g0 = get_global_id(0);\n");
     #else
-    strcat(temp,"    int gid = blockIdx.x*blockDim.x + threadIdx.x;\n");
+    strcat(temp,"    int g0 = blockIdx.x*blockDim.x + threadIdx.x;\n");
     #endif
-    sprintf(temp2,"    if (gid > nrec-1){\n");
+    sprintf(temp2,"    if (g0 > nrec-1){\n");
     strcat(temp, temp2);
     strcat(temp,
            "        return;\n"
            "    };\n\n");
     
-     strcat(temp,"    int i=(int)(rec_pos[0+8*gid]/DH)+FDOH;\n"
-           "    int j=(int)(rec_pos[1+8*gid]/DH)+FDOH;\n"
-           "    int k=(int)(rec_pos[2+8*gid]/DH)+FDOH;\n\n");
+     strcat(temp,"    int i=(int)(rec_pos[0+8*g0]/DH)+FDOH;\n"
+           "    int j=(int)(rec_pos[1+8*g0]/DH)+FDOH;\n"
+           "    int k=(int)(rec_pos[2+8*g0]/DH)+FDOH;\n\n");
     
     /* Own cells and the x halo of an inner cut (see kernel_sources). */
     sprintf(temp2,"    if (i-OFFSET<0 || i-OFFSET>N%s-1){\n",
@@ -850,6 +900,9 @@ int kernel_residuals(device * dev,
     strcat(temp,
            "        return;\n"
            "    };\n\n");
+
+    strcat(temp, "    if (!reccell[2*g0]) return;\n"
+                 "    for (int gid=g0; gid>=0; gid=reccell[2*gid+1]){\n\n");
     
     char posstr[100]={0};
 
@@ -1204,6 +1257,7 @@ int kernel_residuals(device * dev,
         strcat(temp, "        }\n    }\n#endif\n");
     }
 
+    strcat(temp, "    }\n");   /* the loop over the receivers of the cell */
     strcat(temp, "\n}");
     
     __GUARD prog_source(prog, "residuals", temp, 0, NULL);

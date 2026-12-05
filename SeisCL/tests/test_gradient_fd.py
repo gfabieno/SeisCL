@@ -2282,6 +2282,128 @@ def test_fd_2d_srccell_bpt2():
     _fd_at_source_cell(2, tol=0.10, bpt=2)
 
 
+# ---------------------------------------------------------------------------
+# Several receivers in one cell.
+# ---------------------------------------------------------------------------
+
+def _shared_cell_receivers(s, layout="shared"):
+    """Replace the receivers of the crosswell `s` by receivers that share cells.
+
+    A receiver is recorded and injected at its cell, (int)(pos/dh). Layouts:
+      "single": the receivers of `s`, each once, at cell + 0.1 dh (reference);
+      "shared": three receivers in every cell: the "single" ones, a second one
+        half a cell deeper (same cell, another position) and an exact
+        duplicate of the first, 2 n indices later (n = number of cells, 20 in
+        2-D): adjacent indices and indices more than 32 apart, so the cell is
+        shared inside a GPU warp and across warps.
+    The receivers stay where the crosswell puts them, 16+ cells from the patch.
+    """
+    cells = np.floor(s.rec_pos_all[2] / s.dh)
+    a = s.rec_pos_all.copy()
+    a[2] = (cells + 0.1) * s.dh
+    if layout == "single":
+        rec = a
+    else:
+        b = a.copy()
+        b[2] = (cells + 0.6) * s.dh
+        rec = np.concatenate([a, b, a], axis=1)
+    rec[4] = np.arange(1, rec.shape[1] + 1)
+    s.rec_pos_all = rec
+    return s
+
+
+def _shared_cell_make(ND, layout, wdname, **over):
+    wd = workdir(wdname)
+    cross = _crosswell_2d if ND == 2 else _crosswell_3d
+    return lambda **kw: _shared_cell_receivers(cross(wd, **dict(over, **kw)),
+                                               layout)
+
+
+def _fd_shared_cell(ND, tol=0.02):
+    """FD check (back_prop_type 1) with three receivers in every receiver cell."""
+    make = _shared_cell_make(ND, "shared", "fd_%dd_shared_cell" % ND,
+                             seisout=1)
+    s0 = make()
+    patch = _patch(s0)
+    init, true = _init_and_true(s0, patch)
+    fd_check("%dD elastic, 3 receivers per cell (bpt=1)" % ND, make,
+             s0.src_pos_all[3, :], init, true, patch, back_prop_type=1,
+             calibrated=True, tol=tol)
+
+
+def test_fd_2d_shared_cell_receivers_bpt1():
+    """Receivers that share a cell (exact duplicates, or distinct positions
+    less than dh apart): every adjoint source must be added.
+
+    Until fix/dup-receivers (2026-12-04) the generated `residuals` kernel had
+    one work-item per receiver adding its residual to the cell with a plain
+    `+=`: work-items of one cell raced and additions were lost. Adjoint / FD
+    was 0.50 with two receivers per cell in one warp, 0.42-0.47 with the
+    duplicate in another warp, and the same 0.50 for two DISTINCT positions in
+    one cell. The kernel now lets the first receiver of a cell inject the
+    residuals of all the receivers of that cell, as rec_grad.cl does.
+    """
+    _fd_shared_cell(2)
+
+
+def test_fd_3d_shared_cell_receivers_bpt1():
+    """3-D version of test_fd_2d_shared_cell_receivers_bpt1."""
+    _fd_shared_cell(3, tol=0.05)
+
+
+def _shared_cell_linear(ND=2, bpt=1, seisout=1, L=0, FP16=0, tol=None):
+    """The adjoint is linear in the residual. The receivers of "shared"
+    (three per cell) record exactly what the "single" ones record (same
+    cells), so their residuals are three copies of the "single" ones and the
+    gradient must be 3 x the "single" gradient. Checks the injection of every
+    path FD cannot calibrate (back_prop_type 2) and the variants of the
+    residual kernel (pressure, stresses, viscoelastic memory source, FP16).
+    Threshold 1e-3 (measured 1e-7 - 3e-6 in FP32); FP16 = 2 stores the fields
+    in half precision, so 3 x the residual is not 3 x the gradient to better
+    than half-precision rounding: 1e-2 (measured 4e-4 - 2e-3). A lost source
+    gives 0.33 - 0.67.
+    """
+    if tol is None:
+        tol = 1e-2 if FP16 == 2 else 1e-3
+    over = dict(seisout=seisout, FP16=FP16)
+    if L:
+        over.update(L=L, FL=np.array([F0] * L))
+    grad_cfg = {}
+    if bpt == 2:
+        grad_cfg = dict(gradfreqs=_all_energetic_freqs())
+    tag = "%dd_bpt%d_out%d_L%d_fp%d" % (ND, bpt, seisout, L, FP16)
+    G = {}
+    for layout in ("single", "shared"):
+        make = _shared_cell_make(ND, layout, "lin_%s_%s" % (tag, layout), **over)
+        s0 = make()
+        patch = _patch(s0, verbose=False)
+        init, true = _init_and_true(s0, patch, L=L)
+        dobs, din = _make_observed(s0, s0.src_pos_all[3, :], true)
+        _, grad, sg = _gradient(make, s0.src_pos_all[3, :], init, din, dobs,
+                                bpt, grad_cfg)
+        G[layout] = {p: np.asarray(g, np.float64) for p, g in zip(sg.params, grad)}
+    print("=== shared-cell receivers, linearity: %s ===" % tag)
+    bad = []
+    for p in G["single"]:
+        ref = 3.0 * G["single"][p]
+        nref = np.linalg.norm(ref)
+        err = np.linalg.norm(G["shared"][p] - ref) / nref if nref else float("nan")
+        print("  %-5s |G_shared - 3 G_single| / |3 G_single| = %.2e  (tol %.0e)"
+              % (p, err, tol))
+        if not err < tol:
+            bad.append("%s %.3e" % (p, err))
+    if bad:
+        raise AssertionError("%s: the gradient with 3 receivers per cell is not "
+                             "3 x the gradient with 1: %s" % (tag, ", ".join(bad)))
+
+
+def test_shared_cell_receivers_linear():
+    """Shared-cell receivers, back_prop_type 1 and 2, velocity and pressure."""
+    for bpt in (1, 2):
+        for seisout in (1, 2):
+            _shared_cell_linear(ND=2, bpt=bpt, seisout=seisout)
+
+
 TESTS = [
     test_fd_2d_elastic_bpt1_vel,
     test_fd_2d_elastic_bpt1_p,
@@ -2333,6 +2455,9 @@ TESTS = [
     test_fd_3d_elastic_bpt2_stress,
     test_fd_receiver_cell_stress,
     test_fd_visco_physical_directions_stress,
+    test_fd_2d_shared_cell_receivers_bpt1,
+    test_fd_3d_shared_cell_receivers_bpt1,
+    test_shared_cell_receivers_linear,
 ]
 
 # Known-open failures, each tracked in notes/todo.md -- see the docstring of

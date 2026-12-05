@@ -1052,6 +1052,7 @@ int initialize_forward(model * m, device ** dev, int s, int * pdir){
         (*dev)[d].src_recs.varsout.gsize[0]=(*dev)[d].src_recs.nrec[s];
         (*dev)[d].src_recs.varsoutinit.gsize[0]=(*dev)[d].src_recs.nrec[s]*m->NT;
         (*dev)[d].src_recs.residuals.gsize[0]=(*dev)[d].src_recs.nrec[s];
+        (*dev)[d].src_recs.reccells.gsize[0]=(*dev)[d].src_recs.nrec[s];
         /* rec_grad.cl: one work-item per receiver of this shot */
         (*dev)[d].bnd_cnds.rec_grad_v.gsize[0]=(*dev)[d].src_recs.nrec[s];
         (*dev)[d].bnd_cnds.rec_grad_s.gsize[0]=(*dev)[d].src_recs.nrec[s];
@@ -1109,6 +1110,11 @@ int initialize_adj(model * m, device ** dev, int s, int * pdir){
     // and transfer the residual to GPUs
     for (d=0;d<m->NUM_DEVICES;d++){
         
+        /* the receivers of each cell of this shot (cl_reccell), read by the
+           residual injection and rec_grad.cl at every adjoint step */
+        if ((*dev)[d].src_recs.reccells.name){
+            __GUARD prog_launch(&(*dev)[d].queue, &(*dev)[d].src_recs.reccells);
+        }
         /* stress receivers: the parameters at the receivers (residuals.c;
            dev_res: written on the devices by dio_res_scale) */
         if (rec_mod_needed(m) && !m->dev_res){
