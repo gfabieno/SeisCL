@@ -1498,6 +1498,13 @@ int Init_CUDA(model * m, device ** dev)  {
         }
         
         //Create automaticly kernels for gradient, variable inti, sources ...
+        /* the sources of each cell (F.h, cl_srccell), before the source
+           injection that reads it is created */
+        di->src_recs.cl_srccell.size=sizeof(int)*2*m->src_recs.nsmax;
+        di->src_recs.cl_srccell.host=NULL;
+        __GUARD clbuf_create(di->context_ptr, &di->src_recs.cl_srccell);
+        __GUARD kernel_srccells(di, &di->src_recs.srccells);
+        __GUARD prog_create(m, di,  &di->src_recs.srccells);
         __GUARD kernel_sources(m, di,  &di->src_recs.sources);
         __GUARD prog_create(m, di,  &di->src_recs.sources);
         

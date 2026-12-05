@@ -165,10 +165,12 @@ void sources_records_freeCL(device *dev, sources_records * src_rec){
     clbuf_free(dev, &src_rec->cl_rec_pos);
     clbuf_free(dev, &src_rec->cl_recmod);
     clbuf_free(dev, &src_rec->cl_reccell);
+    clbuf_free(dev, &src_rec->cl_srccell);
     clbuf_free(dev, &src_rec->cl_grad_src);
     
     clprogram_freeCL(&src_rec->sources);
     clprogram_freeCL(&src_rec->reccells);
+    clprogram_freeCL(&src_rec->srccells);
     clprogram_freeCL(&src_rec->varsout);
     clprogram_freeCL(&src_rec->varsoutinit);
     clprogram_freeCL(&src_rec->residuals);

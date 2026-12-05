@@ -2404,6 +2404,126 @@ def test_shared_cell_receivers_linear():
             _shared_cell_linear(ND=2, bpt=bpt, seisout=seisout)
 
 
+# ---------------------------------------------------------------------------
+# Several sources of one shot in one cell.
+# ---------------------------------------------------------------------------
+
+def _two_sources(s, layout, srctype, scale=(1.0, 1.0)):
+    """Replace the source of the crosswell `s` by two sources of the same
+    shot in its cell. layout "dup": the same position twice; "cell": the second
+    half a cell deeper (same cell). srctype: one type, or a pair (one per
+    source). The first is at cell + 0.1 dh. `scale` multiplies each wavelet."""
+    cell = np.floor(s.src_pos_all[:3, 0] / s.dh)
+    p = s.src_pos_all[:, :1].copy()
+    p[:3, 0] = (cell + 0.1) * s.dh
+    q = p.copy()
+    if layout == "cell":
+        q[2, 0] += 0.5 * s.dh
+    t = srctype if isinstance(srctype, tuple) else (srctype, srctype)
+    p[4, 0], q[4, 0] = t
+    w = s.src_all[:, :1]
+    s.src_pos_all = np.concatenate([p, q], axis=1)
+    s.src_all = np.concatenate([scale[0] * w, scale[1] * w], axis=1)
+    return s
+
+
+def _one_source(s, srctype, scale=1.0):
+    cell = np.floor(s.src_pos_all[:3, 0] / s.dh)
+    s.src_pos_all = s.src_pos_all[:, :1].copy()
+    s.src_pos_all[:3, 0] = (cell + 0.1) * s.dh
+    s.src_pos_all[4, 0] = srctype
+    s.src_all = scale * s.src_all[:, :1]
+    return s
+
+
+def _two_sources_forward(ND=2, srctype=100.0, layout="cell", FP16=0, seisout=1,
+                         tol=None):
+    """Two sources of one shot in one cell give the data of their sum.
+
+    Same type: the data of one source with the wavelet doubled. Two types (a
+    pair, e.g. (2.0, 4.0), fx and fz): the sum of the data of each source
+    alone. Until fix/src-same-cell (2026-12-04) the generated `sources`
+    kernel lost all but one source of a cell (plain += from one work-item per
+    source): the data were those of ONE source (error 0.5).
+    Threshold: max |d - d_ref| / max |d_ref| < 1e-5 (FP32 and FP16 1: v + a + a
+    is not v + 2a to rounding; measured 6e-7 - 5e-6). FP16 2 stores the
+    fields in half precision: measured 0.9-3 %, so the threshold is twice the
+    half-precision error of the reference itself (d_ref at FP16 2 against
+    d_ref at FP16 0, computed here), at least 1e-2. A lost source gives 0.5.
+    """
+    cross = _crosswell_2d if ND == 2 else _crosswell_3d
+    st = "-".join("%g" % t for t in srctype) if isinstance(srctype, tuple) \
+        else "%g" % srctype
+    tag = "%dd_type%s_%s_fp%d_out%d" % (ND, st, layout, FP16, seisout)
+    over = dict(seisout=seisout, FP16=FP16)
+
+    def run(name, fix):
+        s = fix(cross(workdir("src2_%s_%s" % (tag, name)), **over))
+        par = {"vp": np.full(s.N, VP), "vs": np.full(s.N, VS),
+               "rho": np.full(s.N, RHO)}
+        s.set_forward(s.src_pos_all[3, :1], par, withgrad=False)
+        s.execute()
+        return [np.asarray(d, np.float64) for d in s.read_data()]
+
+    two = run("two", lambda s: _two_sources(s, layout, srctype))
+    if isinstance(srctype, tuple):
+        ref = [a + b for a, b in zip(run("a", lambda s: _one_source(s, srctype[0])),
+                                     run("b", lambda s: _one_source(s, srctype[1])))]
+    else:
+        ref = run("one2x", lambda s: _one_source(s, srctype, 2.0))
+    # normalised by the largest reference amplitude of all components: one
+    # component can be ~0 by symmetry (vy of an explosive source in 3-D)
+    err = max(np.abs(a - b).max() for a, b in zip(two, ref)) \
+        / max(np.abs(b).max() for b in ref)
+    if tol is None:
+        tol = 1e-5
+        if FP16 == 2:
+            over["FP16"] = 0
+            if isinstance(srctype, tuple):
+                ref32 = [a + b for a, b in zip(
+                    run("a32", lambda s: _one_source(s, srctype[0])),
+                    run("b32", lambda s: _one_source(s, srctype[1])))]
+            else:
+                ref32 = run("one2x32", lambda s: _one_source(s, srctype, 2.0))
+            floor = max(np.abs(a - b).max() for a, b in zip(ref, ref32)) \
+                / max(np.abs(b).max() for b in ref32)
+            tol = max(1e-2, 2.0 * floor)
+            print("  FP16 2: the reference itself is %.2e from FP16 0" % floor)
+    print("  two sources in one cell, %s: max|d - d_ref| / max|d_ref| = %.2e "
+          "(tol %.1e)" % (tag, err, tol))
+    if not err < tol:
+        raise AssertionError("%s: two sources in one cell do not add: %.3e"
+                             % (tag, err))
+
+
+def test_two_sources_one_cell_forward():
+    """Two sources of one shot in one cell: explosive and force (fz), same
+    position and half a cell apart, 2-D and 3-D, and fx + fz in one cell."""
+    for layout in ("dup", "cell"):
+        _two_sources_forward(ND=2, srctype=100.0, layout=layout)
+    _two_sources_forward(ND=2, srctype=4.0, layout="cell")
+    _two_sources_forward(ND=2, srctype=(2.0, 4.0), layout="dup")
+    _two_sources_forward(ND=3, srctype=100.0, layout="cell")
+
+
+def test_fd_2d_two_sources_one_cell_bpt1():
+    """FD check (back_prop_type 1) of a shot with two explosive sources in one
+    cell (half a cell apart). The forward and the back-propagation of the
+    forward field (sources injected with pdir = -1) both use the sources.
+    Passes before the fix too (0.9998-1.0004): the lost source was lost in
+    the forward and in the back-propagation alike, so the gradient was the
+    right gradient of the wrong (one-source) data. A regression check."""
+    wd = workdir("fd_2d_two_src")
+    make = lambda **kw: _two_sources(_crosswell_2d(wd, seisout=1, **kw),
+                                     "cell", 100.0)
+    s0 = make()
+    patch = _patch(s0)
+    init, true = _init_and_true(s0, patch)
+    fd_check("2D elastic, 2 sources in one cell (bpt=1)", make,
+             s0.src_pos_all[3, :1], init, true, patch, back_prop_type=1,
+             calibrated=True, tol=0.02)
+
+
 TESTS = [
     test_fd_2d_elastic_bpt1_vel,
     test_fd_2d_elastic_bpt1_p,
@@ -2458,6 +2578,8 @@ TESTS = [
     test_fd_2d_shared_cell_receivers_bpt1,
     test_fd_3d_shared_cell_receivers_bpt1,
     test_shared_cell_receivers_linear,
+    test_two_sources_one_cell_forward,
+    test_fd_2d_two_sources_one_cell_bpt1,
 ]
 
 # Known-open failures, each tracked in notes/todo.md -- see the docstring of
