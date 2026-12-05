@@ -319,6 +319,32 @@ def test_shared_cell_receivers_gradient():
           "< 1e-3) ....... passed" % err)
 
 
+def test_two_sources_one_cell():
+    """Two sources of one shot in one cell (half a cell apart) give the data
+    of one source with the wavelet doubled (fix/src-same-cell). Until
+    2026-12-04 the sources kernel kept one source per cell: error 0.5."""
+    cfg = _make_config()
+    t = torch.arange(NT, dtype=torch.float32) * DT
+    f0 = 30.0
+    a = (torch.pi * f0 * (t - 1.0 / f0)) ** 2
+    w = ((1 - 2 * a) * torch.exp(-a)).reshape(1, NT)
+    rec_pos = torch.zeros((3, 8), dtype=torch.float32)
+    rec_pos[:, 0] = torch.tensor([601.0, 621.0, 641.0])
+    rec_pos[:, 2] = 401.0
+    rec_pos[:, 4] = torch.arange(1, 4)
+    one = torch.tensor([[401.0, 0.0, 401.0, 0.0, 0.0]], dtype=torch.float32)
+    two = torch.cat([one, one + torch.tensor([[0.0, 0.0, 0.5 * DH, 0.0, 0.0]])])
+    d1 = seiscl_forward(cfg, _homogeneous_params(), 2 * w, one, rec_pos,
+                        output_fields=["vx"])["vx"]
+    d2 = seiscl_forward(cfg, _homogeneous_params(), torch.cat([w, w]), two,
+                        rec_pos, output_fields=["vx"])["vx"]
+    err = float((d2 - d1).abs().max() / d1.abs().max())
+    assert err < 1e-6, ("two sources in one cell do not add: max|d2 - d1| / "
+                        "max|d1| = %.3e (tol 1e-6)" % err)
+    print("Testing: torch two sources in one cell (%.2e < 1e-6) ....... passed"
+          % err)
+
+
 def _simple_geometry(nrec=10):
     """Shared source/receiver/wavelet setup for the engine-reuse tests."""
     nx = N[1]
@@ -1586,6 +1612,7 @@ if __name__ == "__main__":
         test_gradient_finite_difference(freesurf=1)
         test_gradient_finite_difference(freesurf=2, restype=1)
         test_shared_cell_receivers_gradient()
+        test_two_sources_one_cell()
         test_cuda_geometry_rejected()
         test_cuda_params_accepted()
         test_cuda_gradient_returned_on_param_device()
