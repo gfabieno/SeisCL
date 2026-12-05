@@ -789,11 +789,13 @@ int Init_CUDA(model * m, device ** dev)  {
             if (di->LOCAL_OFF==1){
                 lsize[0] = 1;
             }
-            /* Only the acoustic kernels (ND 22) still implement the
-               LOCAL_OFF fallback (one-dimensional launch); the others would
-               decode a 2-D/3-D index from it and address far outside the
-               grid (Xid 13 on cgm-geo1, 2026-11-21). */
-            if (di->LOCAL_OFF==1 && m->ND!=22){
+            /* No update kernel supports the LOCAL_OFF fallback (one-
+               dimensional launch): the unified kernels would decode a 2-D/3-D
+               index from it and address far outside the grid (Xid 13 on
+               cgm-geo1, 2026-11-21). The acoustic kernels (ND 22) were exempt,
+               but their CUDA branch decodes a 2-D index too, with no bound
+               check: refused for every mode. */
+            if (di->LOCAL_OFF==1){
                 state=1;
                 fprintf(stderr,"Error: device %d (process %d) cannot run "
                         "the update kernels: it has %d cells along x (at "
