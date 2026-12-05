@@ -356,7 +356,7 @@ FUNDEF void update_s(int offcomm,
         }
 
         g=lM*(1.0+(float)LVE*ltaup);
-        e=lM*ltaup;
+        e=lM*ltaup/DT;   /* /DT as in update_s2D.cl (659756c): M is scaled by DT/DH */
         
 #endif
     }
