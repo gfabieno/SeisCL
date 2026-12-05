@@ -42,6 +42,13 @@
 #define psi_vx_x(z,x) psi_vx_x[(x)*(NZ-2*FDOH)+(z)]
 #define psi_vz_z(z,x) psi_vz_z[(x)*(2*NAB)+(z)]
 
+/* NOTILE=1 (the default, clprogram.c perf_options): no shared tile; the host
+   then gives this kernel no shared memory, so the tile must not be touched.
+   SEISCL_NOTILE=0 brings the tile back. */
+#ifndef NOTILE
+#define NOTILE 0
+#endif
+
 
 #if LOCAL_OFF==0
 
@@ -120,8 +127,26 @@ FUNDEF void update_s(int offcomm,
     int gidx = blockIdx.y*blockDim.y + threadIdx.y+FDOH+offcomm;
 #endif
 
+#if NOTILE
+    /* No shared tile: the derivatives read vx, vz in place; threads past the
+       grid return before reading. */
+#if COMM12==0
+    if (gidz>(NZ-FDOH-1) || (gidx-offcomm)>(NX-FDOH-1-LCOMM) ){
+        return;
+    }
+#else
+    if (gidz>(NZ-FDOH-1) ){
+        return;
+    }
+#endif
+#define lvx vx
+#define lvz vz
+#define lidx gidx
+#define lidz gidz
+#else
 #define lvx lvar
 #define lvz lvar
+#endif
     
 // If local memory is turned off
 #elif LOCAL_OFF==1
@@ -150,7 +175,7 @@ FUNDEF void update_s(int offcomm,
 
 // Calculation of the velocity spatial derivatives
     {
-#if LOCAL_OFF==0
+#if LOCAL_OFF==0 && !NOTILE
         if (INARR(gidz,0,gidx)) lvx(lidz,lidx)=vx(gidz, gidx);
         if (lidx<2*FDOH)
             if (INARR(gidz,0,gidx-FDOH)) lvx(lidz,lidx-FDOH)=vx(gidz,gidx-FDOH);
@@ -199,7 +224,7 @@ FUNDEF void update_s(int offcomm,
 #endif
         
         
-#if LOCAL_OFF==0
+#if LOCAL_OFF==0 && !NOTILE
         BARRIER
         if (INARR(gidz,0,gidx)) lvz(lidz,lidx)=vz(gidz, gidx);
         if (lidz<2*FDOH)
@@ -246,7 +271,7 @@ FUNDEF void update_s(int offcomm,
     
     
 // To stop updating if we are outside the model (global id must be a multiple of local id in OpenCL, hence we stop if we have a global id outside the grid)
-#if LOCAL_OFF==0
+#if LOCAL_OFF==0 && !NOTILE
 #if COMM12==0
     if (gidz>(NZ-FDOH-1) || (gidx-offcomm)>(NX-FDOH-1-LCOMM) ){
         return;
