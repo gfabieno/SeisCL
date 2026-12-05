@@ -2351,14 +2351,20 @@ def test_fd_3d_shared_cell_receivers_bpt1():
     _fd_shared_cell(3, tol=0.05)
 
 
-def _shared_cell_linear(ND=2, bpt=1, seisout=1, L=0, FP16=0, tol=1e-3):
+def _shared_cell_linear(ND=2, bpt=1, seisout=1, L=0, FP16=0, tol=None):
     """The adjoint is linear in the residual. The receivers of "shared"
     (three per cell) record exactly what the "single" ones record (same
     cells), so their residuals are three copies of the "single" ones and the
     gradient must be 3 x the "single" gradient. Checks the injection of every
     path FD cannot calibrate (back_prop_type 2) and the variants of the
     residual kernel (pressure, stresses, viscoelastic memory source, FP16).
+    Threshold 1e-3 (measured 1e-7 - 3e-6 in FP32); FP16 = 2 stores the fields
+    in half precision, so 3 x the residual is not 3 x the gradient to better
+    than half-precision rounding: 1e-2 (measured 4e-4 - 2e-3). A lost source
+    gives 0.33 - 0.67.
     """
+    if tol is None:
+        tol = 1e-2 if FP16 == 2 else 1e-3
     over = dict(seisout=seisout, FP16=FP16)
     if L:
         over.update(L=L, FL=np.array([F0] * L))
