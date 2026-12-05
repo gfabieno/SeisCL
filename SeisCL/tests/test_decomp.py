@@ -18,6 +18,7 @@ Usage (one GPU per device or process, through the gpu tool):
     python test_decomp.py --bin <SeisCL_MPI> --workdir <folder> --nd 3 --ngpu 3 --nmpi 1
     python test_decomp.py ... --nd 2 --ngpu 1 --nmpi 4 --abs_type 1 --fp16 0,1,2
     python test_decomp.py ... --nd 3 --L 3 --bpt 2     (viscoelastic: DFT gradient only)
+    python test_decomp.py ... --nd 2 --ngpu 1 --nmpi 2 --shared-cell   (receivers / sources sharing cells)
 Prints one PASS / FAIL line per check; exits with 1 if any check fails.
 """
 import argparse
@@ -48,6 +49,10 @@ parser.add_argument("--src-gap", type=int, default=1, help="source this many cel
 parser.add_argument("--rec-gap", type=int, default=1, help="receivers this many cells before the last cut")
 parser.add_argument("--save", default="", help="write both runs' seismograms and gradients to this .npz (diagnosis)")
 parser.add_argument("--no-refusal", action="store_true", help="skip the refusal check")
+parser.add_argument("--shared-cell", action="store_true",
+                    help="3 receivers per receiver cell and 2 sources in the source cell (cell tables of "
+                         "fix/dup-receivers and fix/src-same-cell), with receiver columns on both sides of "
+                         "the last cut, in its halo and 6 cells away")
 args = parser.parse_args()
 
 TOL = {0: 1e-5, 1: 1e-2, 2: 1e-2}
@@ -105,6 +110,31 @@ seis.rec_pos_all[1, :] = ymid * seis.dh
 seis.rec_pos_all[2, :] = (z0 + np.arange(nrec)) * seis.dh
 seis.rec_pos_all[4, :] = np.arange(nrec) + 1
 seis.src_all = None
+if args.shared_cell:
+    # Receivers: columns at xrec (one cell before the last cut: in the halo of the next subdomain),
+    # xrec + 3 (two cells after the cut: in the halo of the previous one) and xrec - 5 (outside the
+    # halos); in every cell a receiver at cell + 0.1 dh, one at cell + 0.6 dh (same cell) and an exact
+    # duplicate of the first, listed after all the others. Sources: two in the source cell (z and
+    # z + dh/2), each with the default wavelet. Each shared cell must add all its members.
+    cols = [x for x in (xrec, xrec + 3, xrec - 5) if seis.nab < x < nx - seis.nab]
+    zc = z0 + np.arange(nrec)
+    a = np.zeros((8, len(cols) * nrec))
+    a[0, :] = np.repeat(cols, nrec) * seis.dh
+    a[1, :] = ymid * seis.dh
+    a[2, :] = (np.tile(zc, len(cols)) + 0.1) * seis.dh
+    b = a.copy()
+    b[2, :] += 0.5 * seis.dh
+    seis.rec_pos_all = np.concatenate([a, b, a], axis=1)
+    seis.rec_pos_all[4, :] = np.arange(seis.rec_pos_all.shape[1]) + 1
+    sp = seis.src_pos_all.copy()
+    sp[2, 0] += 0.1 * seis.dh
+    sq = sp.copy()
+    sq[2, 0] += 0.5 * seis.dh
+    seis.src_pos_all = np.concatenate([sp, sq], axis=1)
+    w = seis.ricker_wavelet().reshape(-1, 1)
+    seis.src_all = np.concatenate([w, w], axis=1)
+    print("shared cells: receiver columns at x = %s, %d receivers (3 per cell); 2 sources in cell x = %d"
+          % (cols, seis.rec_pos_all.shape[1], xsrc))
 print("source at x = %d, receivers at x = %d (padded halo: %d cells)" % (xsrc, xrec, seis.FDORDER // 2))
 
 pars = {"vp": np.zeros(seis.N) + 3500, "vs": np.zeros(seis.N) + 2000, "rho": np.zeros(seis.N) + 2000}
@@ -119,14 +149,14 @@ true["vp"][tuple(slice(n // 2 - 5, n // 2 + 5) for n in seis.N)] = 4000
 seis.file_din = os.path.join(args.workdir, "SeisCL_din.mat")
 seis.FP16 = 0
 seis.nmax_dev, seis.NP, seis.MPI_NPROC_SHOT = 1, 1, 1
-seis.set_forward(seis.src_pos_all[3, :], true, withgrad=False)
+seis.set_forward(np.unique(seis.src_pos_all[3, :]), true, withgrad=False)
 seis.execute()
 seis.write_data({"p": seis.read_data()[0]}, filename="SeisCL_din.mat")
 
 
 def run(ngpu, nmpi, fp16, withgrad):
     seis.nmax_dev, seis.NP, seis.MPI_NPROC_SHOT, seis.FP16 = ngpu, nmpi, nmpi, fp16
-    seis.set_forward(seis.src_pos_all[3, :], pars, withgrad=withgrad)
+    seis.set_forward(np.unique(seis.src_pos_all[3, :]), pars, withgrad=withgrad)
     seis.execute()
     data = [np.array(d) for d in seis.read_data()]
     grad = [np.array(g) for g in seis.read_grad()] if withgrad else None
@@ -171,7 +201,7 @@ def run_raw(ngpu, nmpi, limit=120, withgrad=False):
     """Run the current model and return (exit status, stderr), or (None, "") after a hang
     (the whole process group is killed). A status >= 128 is a signal (139: segmentation fault)."""
     seis.nmax_dev, seis.NP, seis.MPI_NPROC_SHOT, seis.FP16 = ngpu, nmpi, nmpi, 0
-    seis.set_forward(seis.src_pos_all[3, :], pars, withgrad=withgrad)
+    seis.set_forward(np.unique(seis.src_pos_all[3, :]), pars, withgrad=withgrad)
     p = subprocess.Popen(seis.callcmd(seis.workdir), shell=True, stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, start_new_session=True)
     try:
