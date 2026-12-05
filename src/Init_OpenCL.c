@@ -1513,6 +1513,13 @@ int Init_CUDA(model * m, device ** dev)  {
         __GUARD prog_create(m, di,  &di->bnd_cnds.init_f);
         
         if (m->GRADOUT){
+            /* the receivers of each cell (F.h, cl_reccell), before the
+               kernels that read it are created */
+            di->src_recs.cl_reccell.size=sizeof(int)*2*m->src_recs.ngmax;
+            di->src_recs.cl_reccell.host=NULL;
+            __GUARD clbuf_create(di->context_ptr, &di->src_recs.cl_reccell);
+            __GUARD kernel_reccells(di, &di->src_recs.reccells);
+            __GUARD prog_create(m, di,  &di->src_recs.reccells);
             __GUARD kernel_residuals(di,
                                      &di->src_recs.residuals,
                                      m->BACK_PROP_TYPE,

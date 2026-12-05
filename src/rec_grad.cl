@@ -27,8 +27,9 @@
    for update_adjv against 1 s without. Here: one work-item per receiver. Two
    receivers can share a cell; to avoid a write race without atomics, only the
    first receiver of a cell (lowest index) does work, and it adds the terms of
-   every receiver of that cell in increasing index order, the order of the
-   former one-work-item loop: the result is bit-identical to it.
+   every receiver of that cell in increasing index order (table reccell, see
+   REC_OWNER), the order of the former one-work-item loop: the result is
+   bit-identical to it.
 
    rec_grad_v runs at the start of the adjoint step, before update_adjs: the
    forward velocity is still v(t+1) (the velocity recorded by the residual of this
@@ -64,8 +65,12 @@
 
 /* This work-item's receiver g0, and whether it owns its cell: it returns if g0
    is past the last receiver, outside this subdomain (domain decomposition along
-   x), or if a receiver of lower index is in the same cell.
-   The owner then loops over g = g0 .. nrec-1 and skips the other cells. */
+   x), or if it is not the first receiver of its cell. The owner then follows
+   reccell (kernel_reccells, written once per shot: [2g] first of its cell,
+   [2g+1] next receiver of the cell or -1) through the receivers of its cell in
+   increasing index order. Until 2026-12-04 every work-item searched all the
+   receivers of lower index at every step: O(nrec^2) per step, 4.6 s of an
+   8.6 s gradient with 10000 receivers (notes dup-receivers.md). */
 #ifdef __OPENCL_VERSION__
 #define REC_GID get_global_id(0)
 #else
@@ -77,19 +82,19 @@
     int k0, j0, i0; \
     REC_CELL(g0, k0, j0, i0); \
     if (i0<FDOH || i0>NX-FDOH-1) return; \
-    for (int h=0; h<g0; h++){ int kh, jh, ih; REC_CELL(h, kh, jh, ih); \
-        if (kh==k0 && jh==j0 && ih==i0) return; }
+    if (!reccell[2*g0]) return;
 
 FUNDEF void rec_grad_v(GLOBARG STO *vx,        GLOBARG STO *vy,        GLOBARG STO *vz,
                        GLOBARG float *vxout,   GLOBARG float *vyout,   GLOBARG float *vzout,
                        GLOBARG float *rec_pos, int nrec,               int nt,
+                       GLOBARG int *reccell,
                        GLOBARG float *taper,
                        GLOBARG float *gradrip, GLOBARG float *gradrjp, GLOBARG float *gradrkp,
                        int src_scale,          int res_scale, int par_scale)
 {
 #if GRADOUT==1 && VELOUT==1
     REC_OWNER(g0, k0, j0, i0)
-    for (int g=g0; g<nrec; g++){
+    for (int g=g0; g>=0; g=reccell[2*g+1]){
         int k, j, i;
         REC_CELL(g, k, j, i);
         if (k!=k0 || j!=j0 || i!=i0) continue;
@@ -130,6 +135,7 @@ FUNDEF void rec_grad_v(GLOBARG STO *vx,        GLOBARG STO *vy,        GLOBARG S
 FUNDEF void rec_grad_s(GLOBARG STO *sxx,       GLOBARG STO *syy,       GLOBARG STO *szz,
                        GLOBARG STO *sxz,       GLOBARG STO *sxy,       GLOBARG STO *syz,
                        GLOBARG float *pout,    GLOBARG float *rec_pos, int nrec,
+                       GLOBARG int *reccell,
                        GLOBARG float *sxxout,  GLOBARG float *syyout,  GLOBARG float *szzout,
                        GLOBARG float *sxzout,  GLOBARG float *sxyout,  GLOBARG float *syzout,
                        int nt,                 GLOBARG STO *M,         GLOBARG STO *mu,
@@ -141,7 +147,7 @@ FUNDEF void rec_grad_s(GLOBARG STO *sxx,       GLOBARG STO *syy,       GLOBARG S
 {
 #if GRADOUT==1 && (PRESOUT==1 || SOUT>0)
     REC_OWNER(g0, k0, j0, i0)
-    for (int g=g0; g<nrec; g++){
+    for (int g=g0; g>=0; g=reccell[2*g+1]){
         int k, j, i;
         REC_CELL(g, k, j, i);
         if (k!=k0 || j!=j0 || i!=i0) continue;
