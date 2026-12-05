@@ -145,6 +145,55 @@ def test_forward_parity():
           f"({int(significant.sum())} traces checked)")
 
 
+def test_forward_parity_acoustic():
+    """Acoustic (ND = 22): torch forward matches SeisCL_MPI, pressure source
+    (type 3) and pressure receivers (until the tile-free acoustic kernels, any
+    ND = 22 forward stopped with CUDA_ERROR_ILLEGAL_ADDRESS)."""
+    seis = SeisCL()
+    seis.ND = 22
+    seis.N = np.array(N)
+    seis.dh = DH
+    seis.dt = DT
+    seis.NT = NT
+    seis.FDORDER = 8
+    seis.freesurf = 0
+    seis.nab = 10
+    seis.abs_type = 2
+    seis.f0 = 25.0
+    seis.seisout = 2                                   # p
+    vp = np.full(N, VP, dtype=np.float32)
+    rho = np.full(N, RHO, dtype=np.float32)
+    seis.surface_acquisition_2d(ds=1000, src_type=3)  # p source
+    seis.set_forward([0], {"vp": vp, "vs": vp * 0, "rho": rho}, withgrad=False)
+    seis.execute()
+    p_mpi = seis.read_data()[0]
+
+    cfg = _make_config()
+    cfg.ND = 22
+    nz, nx = N
+    par = {"M": torch.full((nz * nx,), VP, dtype=torch.float32),
+           "rho": torch.full((nz * nx,), RHO, dtype=torch.float32)}
+    src = torch.from_numpy(seis.src_all).float().T.contiguous()
+    src_pos = torch.from_numpy(seis.src_pos_all).float().T.contiguous()
+    rec_pos = torch.from_numpy(seis.rec_pos_all).float().T.contiguous()
+    p_torch = seiscl_forward(cfg, par, src, src_pos, rec_pos,
+                             output_fields=["p"])["p"].numpy().T
+
+    assert np.all(np.isfinite(p_torch)) and np.abs(p_mpi).max() > 0
+    peak = np.abs(p_mpi).max(axis=0)
+    significant = peak > 1e-3 * peak.max()
+    for tr in np.nonzero(significant)[0]:
+        a, b = p_mpi[:, tr], p_torch[:, tr]
+        xcorr = np.correlate(a, b, mode="full")
+        lag = xcorr.argmax() - (NT - 1)
+        corr = xcorr[xcorr.argmax()] / (np.linalg.norm(a) * np.linalg.norm(b))
+        assert lag == 0, f"trace {tr}: nonzero lag {lag}"
+        assert corr > 0.98, f"trace {tr}: correlation {corr:.4f} too low"
+    rel = np.abs(p_mpi - p_torch).max() / np.abs(p_mpi).max()
+    print("Testing: torch_forward_parity_acoustic ....... passed "
+          f"({int(significant.sum())} traces checked, max diff {rel:.2e})")
+
+
 def test_gradient_finite_difference(freesurf=0, restype=0):
     """Adjoint gradient (backward()) matches a central finite difference.
 
@@ -1491,6 +1540,7 @@ if __name__ == "__main__":
         test_forward_smoke(freesurf=1)
         test_forward_smoke(freesurf=2)
         test_forward_parity()
+        test_forward_parity_acoustic()
         test_gradient_finite_difference()
         test_gradient_finite_difference(freesurf=1)
         test_gradient_finite_difference(freesurf=2, restype=1)
