@@ -350,6 +350,10 @@ typedef struct sources_records{
        Read by the residual injection and rec_grad.cl (no search per step). */
     clbuf cl_reccell;
     clprogram reccells;
+    /* the same table for the sources of the shot (kernel srccells, written
+       once per shot), read by the source injection (kernel_sources) */
+    clbuf cl_srccell;
+    clprogram srccells;
     
     clprogram sources;
     clprogram varsout;
@@ -871,6 +875,7 @@ int kernel_varinit(device * dev,
                    int BACK_PROP_TYPE);
 
 int kernel_reccells(device * dev, clprogram * prog);
+int kernel_srccells(device * dev, clprogram * prog);
 int kernel_residuals(device * dev,
                      clprogram * prog,
                      int BACK_PROP_TYPE,

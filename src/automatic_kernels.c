@@ -463,7 +463,8 @@ int kernel_sources(model * m,
     }
     
     strcat(temp, FUNDEF"void sources(int nt, int nsrc,"
-                 "int src_scale, int par_scale,"GLOBARG"float * src_pos,"GLOBARG"float * src, int pdir, ");
+                 "int src_scale, int par_scale,"GLOBARG"float * src_pos,"GLOBARG"float * src, int pdir, "
+                 GLOBARG"int * srccell, ");
     for (i=0;i<dev->nvars;i++){
         if (tosources[i]){
             if (dev->FP16<=1){
@@ -496,19 +497,24 @@ int kernel_sources(model * m,
     strcat(temp, "){\n\n");
     
     //This only supports 3 dimensions (need for more ?)
+    /* Sources of the shot that share a cell (same position, or less than DH
+       apart: a source is injected at its cell): a plain += from one
+       work-item per source races and loses all but one (notes
+       dup-receivers.md, "two sources of one shot in one cell"). Only the
+       first source of a cell works; it injects, in index order, every source
+       of its cell, following the table srccell written once per shot by
+       kernel_srccells. No atomics, deterministic order. */
     #ifdef __SEISCL__
-    strcat(temp,"    int gid = get_global_id(0);\n");
+    strcat(temp,"    int g0 = get_global_id(0);\n");
     #else
-    strcat(temp,"    int gid = blockIdx.x*blockDim.x + threadIdx.x;\n");
-    sprintf(temp2,"    if (gid > nsrc -1){\n");
-    strcat(temp, temp2);
-    strcat(temp,
-           "        return;\n"
-           "    }\n\n");
+    strcat(temp,"    int g0 = blockIdx.x*blockDim.x + threadIdx.x;\n");
     #endif
-    strcat(temp,"    int i=(int)(src_pos[0+5*gid]/DH)+FDOH;\n"
-           "    int j=(int)(src_pos[1+5*gid]/DH)+FDOH;\n"
-           "    int k=(int)(src_pos[2+5*gid]/DH)+FDOH;\n"
+    strcat(temp, "    if (g0 > nsrc-1){\n"
+                 "        return;\n"
+                 "    }\n\n");
+    strcat(temp,"    int i=(int)(src_pos[0+5*g0]/DH)+FDOH;\n"
+           "    int j=(int)(src_pos[1+5*g0]/DH)+FDOH;\n"
+           "    int k=(int)(src_pos[2+5*g0]/DH)+FDOH;\n"
            "\n");
 
     /* Inject in the own cells and in the x halo of an inner cut, which holds
@@ -531,6 +537,8 @@ int kernel_sources(model * m,
     }
    
     
+    strcat(temp,"    if (!srccell[2*g0]) return;\n"
+                "    for (int gid=g0; gid>=0; gid=srccell[2*gid+1]){\n");
     strcat(temp,"    int source_type= src_pos[4+5*gid];\n");
     if (dev->FP16==0){
         strcat(temp,"    float amp=(float)pdir*(DT*src[gid*NT+nt]);\n\n");
@@ -653,6 +661,7 @@ int kernel_sources(model * m,
         }
     }
     
+    strcat(temp, "\n    }\n");   /* the loop over the sources of the cell */
     strcat(temp, "\n}");
     
        __GUARD prog_source(prog, "sources", temp, 0, NULL);
@@ -668,46 +677,63 @@ int kernel_sources(model * m,
     
 }
 
-/* The receivers of each cell, once per shot (F.h, cl_reccell): for receiver
-   g, reccell[2g] = 1 if no receiver of lower index is in its cell, and
-   reccell[2g+1] = the next receiver of higher index in its cell, or -1. The
-   cell is computed as in the residual injection and rec_grad.cl,
-   (int)(pos/DH); in 2-D, y is not a cell index. O(nrec) per work-item, once
-   per shot: the residual injection and rec_grad.cl then follow the table
-   instead of searching at every time step. */
-int kernel_reccells(device * dev, clprogram * prog){
+/* The receivers (or sources) of each cell, once per shot (F.h, cl_reccell,
+   cl_srccell): for item g, tab[2g] = 1 if no item of lower index is in its
+   cell, and tab[2g+1] = the next item of higher index in its cell, or -1. The
+   cell is computed as in the injection kernels and rec_grad.cl,
+   (int)(pos/DH); in 2-D, y is not a cell index. O(n) per work-item, once
+   per shot: the injections and rec_grad.cl then follow the table instead of
+   searching at every time step. */
+static int kernel_cells(device * dev, clprogram * prog, const char * kname,
+                        const char * pos, int stride, const char * tab,
+                        const char * nname){
     int state=0;
     char temp[MAX_KERN_STR]={0};
-    strcat(temp, FUNDEF"void reccells(int nrec, "GLOBARG"float * rec_pos, "
-                 GLOBARG"int * reccell){\n\n");
+    char line[1000];
+    sprintf(line, FUNDEF"void %s(int %s, "GLOBARG"float * %s, "GLOBARG"int * %s){\n\n",
+            kname, nname, pos, tab);
+    strcat(temp, line);
     #ifdef __SEISCL__
     strcat(temp,"    int g0 = get_global_id(0);\n");
     #else
     strcat(temp,"    int g0 = blockIdx.x*blockDim.x + threadIdx.x;\n");
     #endif
-    strcat(temp, "    if (g0 > nrec-1) return;\n"
-                 "    int i=(int)(rec_pos[0+8*g0]/DH);\n"
-                 "    int j=(int)(rec_pos[1+8*g0]/DH);\n"
-                 "    int k=(int)(rec_pos[2+8*g0]/DH);\n");
+    sprintf(line, "    if (g0 > %s-1) return;\n"
+                  "#define CELL(g, c) ((int)(%s[(c)+%d*(g)]/DH))\n"
+                  "    int i=CELL(g0, 0), j=CELL(g0, 1), k=CELL(g0, 2);\n",
+            nname, pos, stride);
+    strcat(temp, line);
     if (dev->NDIM==3){
-        strcat(temp, "#define SAMECELL(g) ((int)(rec_pos[0+8*(g)]/DH)==i && "
-                     "(int)(rec_pos[1+8*(g)]/DH)==j && (int)(rec_pos[2+8*(g)]/DH)==k)\n");
+        strcat(temp, "#define SAMECELL(g) (CELL(g, 0)==i && CELL(g, 1)==j && CELL(g, 2)==k)\n");
     }
     else {
         strcat(temp, "    (void)j;\n"
-                     "#define SAMECELL(g) ((int)(rec_pos[0+8*(g)]/DH)==i && "
-                     "(int)(rec_pos[2+8*(g)]/DH)==k)\n");
+                     "#define SAMECELL(g) (CELL(g, 0)==i && CELL(g, 2)==k)\n");
     }
-    strcat(temp, "    int first=1, next=-1;\n"
-                 "    for (int h=0; h<g0; h++){ if (SAMECELL(h)){ first=0; break; } }\n"
-                 "    for (int h=g0+1; h<nrec; h++){ if (SAMECELL(h)){ next=h; break; } }\n"
-                 "    reccell[2*g0]=first;\n"
-                 "    reccell[2*g0+1]=next;\n"
-                 "#undef SAMECELL\n"
-                 "}");
-    __GUARD prog_source(prog, "reccells", temp, 0, NULL);
+    sprintf(line, "    int first=1, next=-1;\n"
+                  "    for (int h=0; h<g0; h++){ if (SAMECELL(h)){ first=0; break; } }\n"
+                  "    for (int h=g0+1; h<%s; h++){ if (SAMECELL(h)){ next=h; break; } }\n"
+                  "    %s[2*g0]=first;\n"
+                  "    %s[2*g0+1]=next;\n"
+                  "#undef SAMECELL\n"
+                  "#undef CELL\n"
+                  "}", nname, tab, tab);
+    strcat(temp, line);
+    /* prog_source keeps the pointer: kname is a string literal */
+    __GUARD prog_source(prog, (char *)kname, temp, 0, NULL);
     prog->wdim=1;
     return state;
+}
+
+int kernel_reccells(device * dev, clprogram * prog){
+    return kernel_cells(dev, prog, "reccells", "rec_pos", 8, "reccell", "nrec");
+}
+
+/* The same table for the sources of a shot (src_pos: 5 floats per source):
+   the source injection (kernel_sources) follows it, so that two sources of
+   one shot in the same cell are both injected. */
+int kernel_srccells(device * dev, clprogram * prog){
+    return kernel_cells(dev, prog, "srccells", "src_pos", 5, "srccell", "nsrc");
 }
 
 /* One statement of kernel_residuals: name[pos] += expr, for the storage of

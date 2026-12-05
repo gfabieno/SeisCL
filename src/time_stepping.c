@@ -1049,6 +1049,7 @@ int initialize_forward(model * m, device ** dev, int s, int * pdir){
         
         // Assign work sizes to kernels
         (*dev)[d].src_recs.sources.gsize[0]=(*dev)[d].src_recs.nsrc[s];
+        (*dev)[d].src_recs.srccells.gsize[0]=(*dev)[d].src_recs.nsrc[s];
         (*dev)[d].src_recs.varsout.gsize[0]=(*dev)[d].src_recs.nrec[s];
         (*dev)[d].src_recs.varsoutinit.gsize[0]=(*dev)[d].src_recs.nrec[s]*m->NT;
         (*dev)[d].src_recs.residuals.gsize[0]=(*dev)[d].src_recs.nrec[s];
@@ -1082,6 +1083,10 @@ int initialize_forward(model * m, device ** dev, int s, int * pdir){
             }
         }
         
+        /* the sources of each cell of this shot (cl_srccell), read by the
+           source injection at every step, forward and adjoint */
+        __GUARD prog_launch(&(*dev)[d].queue, &(*dev)[d].src_recs.srccells);
+
         // Implement initial conditions
         __GUARD prog_launch( &(*dev)[d].queue, &(*dev)[d].bnd_cnds.init_f);
         if (m->VARSOUT>0 || m->GRADOUT || m->RMSOUT || m->RESOUT){

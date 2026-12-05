@@ -1333,6 +1333,10 @@ int prog_create(model * m,
                 prog_arg(prog, i, &(*dev).src_recs.cl_reccell.mem, memsize);
                 argfound=1;
             }
+            else if (strcmp("srccell" ,(*prog).input_list[i])==0){
+                prog_arg(prog, i, &(*dev).src_recs.cl_srccell.mem, memsize);
+                argfound=1;
+            }
             /* The kernels (init_gradsrc, update_adj*) call it "gradsrc"; only
                "grad_src" was matched, so the source gradient was bound to the
                4-byte placeholder and every write went out of bounds
