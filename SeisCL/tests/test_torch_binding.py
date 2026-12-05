@@ -278,6 +278,47 @@ def test_gradient_finite_difference(freesurf=0, restype=0):
           f"(freesurf={freesurf}, restype={restype}) ....... passed")
 
 
+def test_shared_cell_receivers_gradient():
+    """Receivers that share a cell add their adjoint sources (fix/dup-receivers).
+
+    A receiver is recorded and injected at its cell. With 3 receivers per
+    cell (an exact duplicate and a second position half a cell away) the data
+    are 3 copies of the data of 1 receiver per cell, so the gradient of
+    0.5 * sum(vx**2) must be 3 x the gradient with 1. Until 2026-12-04 the
+    residuals kernel raced and kept one source per cell: ratio 1/3.
+    """
+    cfg = _make_config()
+    nz, nx = N
+    src_pos = torch.tensor([[400.0, 0.0, 400.0, 0.0, 0.0]], dtype=torch.float32)
+    t = torch.arange(NT, dtype=torch.float32) * DT
+    f0 = 30.0
+    a = (torch.pi * f0 * (t - 1.0 / f0)) ** 2
+    src = ((1 - 2 * a) * torch.exp(-a)).reshape(1, NT)
+    x1 = torch.tensor([601.0, 621.0, 641.0])          # cell + 0.1 dh
+    one = torch.zeros((3, 8), dtype=torch.float32)
+    one[:, 0] = x1
+    one[:, 2] = 401.0
+    two = one.clone()
+    two[:, 0] += 0.5 * DH                              # same cells
+    grads = []
+    for rec_pos in (one, torch.cat([one, two, one])):
+        rec_pos = rec_pos.clone()
+        rec_pos[:, 4] = torch.arange(1, rec_pos.shape[0] + 1)
+        M = torch.full((nz * nx,), VP, dtype=torch.float32, requires_grad=True)
+        mu = torch.full((nz * nx,), VS, dtype=torch.float32)
+        rho = torch.full((nz * nx,), RHO, dtype=torch.float32)
+        data = seiscl_forward(cfg, {"M": M, "mu": mu, "rho": rho},
+                              src, src_pos, rec_pos, output_fields=["vx"])
+        (0.5 * (data["vx"] ** 2).sum()).backward()
+        grads.append(M.grad.detach().double())
+    ref = 3.0 * grads[0]
+    err = float((grads[1] - ref).norm() / ref.norm())
+    assert err < 1e-3, ("gradient with 3 receivers per cell is not 3 x the "
+                        "gradient with 1: relative error %.3e (tol 1e-3)" % err)
+    print("Testing: torch shared-cell receivers (|G3 - 3 G1| / |3 G1| = %.2e "
+          "< 1e-3) ....... passed" % err)
+
+
 def _simple_geometry(nrec=10):
     """Shared source/receiver/wavelet setup for the engine-reuse tests."""
     nx = N[1]
@@ -1544,6 +1585,7 @@ if __name__ == "__main__":
         test_gradient_finite_difference()
         test_gradient_finite_difference(freesurf=1)
         test_gradient_finite_difference(freesurf=2, restype=1)
+        test_shared_cell_receivers_gradient()
         test_cuda_geometry_rejected()
         test_cuda_params_accepted()
         test_cuda_gradient_returned_on_param_device()
